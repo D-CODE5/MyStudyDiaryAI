@@ -49,6 +49,6 @@ MyStudyDiaryAI/
 
 1. Clona este repositorio:
    ```bash
-   git clone [https://github.com/D-CODE5/MyStudyDiaryAI.git](https://github.com/D-CODE5/MyStudyDiaryAI.git)
+   git clone https://github.com/D-CODE5/MyStudyDiaryAI.git
    ```
 2. Abre el archivo `index.html` directamente en tu navegador.
