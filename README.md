@@ -1,54 +1,41 @@
 # MyStudyDiaryAI (Diario de Estudio)
 
-> 🚧 **Estado:** En desarrollo — estructura inicial del repositorio.
+> ✅ **Estado:** v1 completada (Día 1) — aplicación web estática funcional.
 
-Web estática diseñada para registrar sesiones de estudio, visualizar la racha de días consecutivos y mantener la motivación.
+Web estática diseñada para registrar sesiones de estudio, visualizar tanto la racha actual como la mejor racha de días consecutivos y mantener la motivación.
 
 Este es mi primer proyecto práctico del **Curso de Desarrollo con IA**, construido bajo un enfoque de ingeniería de software asistida por IA (en lugar de *vibe coding*).
 
-## 🚀 Características planificadas (v1)
+## 🚀 Funcionalidades implementadas (v1)
 
-- **Registro de sesiones:** Formulario con fecha (en hora local, editable para días pasados), tema y minutos dedicados.
-- **Sistema de rachas:** Muestra la racha actual de días consecutivos (la racha sigue viva si hoy aún no se ha estudiado pero ayer sí).
-- **Historial:** Lista de sesiones ordenadas de la más reciente a la más antigua.
-- **Persistencia local:** Los datos se guardan en `localStorage` (`diario-estudio-sesiones`) sin necesidad de servidor ni base de datos.
+- **Registro de sesiones:** Formulario en español con fecha en hora local (por defecto hoy, editable para apuntar días pasados y sin fechas futuras), tema obligatorio y minutos mayores que `0`, con validación de errores en pantalla.
+- **Sistema de rachas:** Muestra al mismo tamaño la **racha actual** (`🔥`) y la **mejor racha** (`🏆`). Un día cuenta si tiene al menos una sesión, la racha actual sigue viva si hoy aún no has estudiado pero ayer sí, varias sesiones el mismo día cuentan como un único día y las fechas futuras no suman.
+- **Historial:** Lista de sesiones ordenadas de la más reciente a la más antigua (y dentro del mismo día, la registrada más tarde primero).
+- **Persistencia local:** Los datos se guardan en `localStorage` (`diario-estudio-sesiones`) sin necesidad de servidor ni base de datos, manteniendo compatibilidad con sesiones previas.
 
-## 🛠️ Stack Tecnológico
+## 🛠️ Tecnologías utilizadas
 
-- **HTML5, CSS3 y JavaScript puro (Vanilla):** Sin frameworks, librerías ni paso de compilación (*build*).
-- **Ejecución directa:** Pensado para funcionar abriendo `index.html` con doble clic en cualquier navegador.
-- **Testing:** Pruebas de lógica pura con `node --test` (sin dependencias externas).
+- **HTML5, CSS3 y JavaScript puro (Vanilla):** Sin frameworks, librerías externas ni paso de compilación (*build*).
+- **Diseño responsive:** Interfaz limpia adaptada tanto a móvil como a escritorio.
+- **Ejecución directa (`file://`):** Sin módulos ES ni peticiones a archivos locales, pensada para funcionar abriendo `index.html` directamente en el navegador.
 
-## 🧠 Metodología y Flujo con IA
-
-El desarrollo del proyecto sigue las capas vistas en el curso, adaptando el flujo a la **CLI de Antigravity**:
-
-- **Harness Engineering:** Control de contexto y guardarraíles mediante `AGENTS.md` y memoria entre sesiones con `MEMORY.md`.
-- **Herramientas y Agentes:** Orquestación desde **Antigravity CLI**, aprovechando *skills* reutilizables, comandos personalizados e integraciones **MCP** (como verificación visual con navegador / DevTools).
-- **Spec-Driven Development (SDD):** Flujo de trabajo guiado por especificaciones (`docs/constitution.md` y carpeta `specs/` con requisitos en notación EARS).
-- **Flujo Multiagente:** Separación de roles entre coordinador, planificador, implementador y revisor.
-
-## 📂 Estructura objetivo del proyecto
+## 📂 Estructura del proyecto
 
 ```text
 MyStudyDiaryAI/
-├── .agents/            # Skills reutilizables (ej. local-dates, sdd)
-├── AGENTS.md           # Instrucciones y límites para los agentes de IA
-├── MEMORY.md           # Memoria del estado y decisiones del proyecto
-├── docs/               # Constitución del proyecto (constitution.md)
-├── specs/              # Especificaciones, planes y tareas (SDD)
-├── tests/              # Tests unitarios (node --test)
+├── .gitignore          # Exclusiones compartidas del repositorio (.env y .env.*)
+├── README.md           # Documentación del proyecto
 ├── index.html          # Estructura de la web
-├── styles.css          # Estilos responsive
-└── app.js              # Lógica y persistencia en localStorage
+├── styles.css          # Estilos y diseño responsive
+└── app.js              # Lógica de rachas, historial y persistencia en localStorage
 ```
 
-*(Nota: la carpeta o archivo de configuración propio de la CLI de Antigravity para comandos, agentes o servidores MCP se añadirá aquí cuando esté configurado en local).*
+## 💻 Cómo usarlo
 
-## 💻 Cómo ejecutarlo (cuando la v1 esté subida)
+No requiere servidor ni instalación:
 
-1. Clona este repositorio:
+1. Clona este repositorio (o descarga sus archivos):
    ```bash
    git clone https://github.com/D-CODE5/MyStudyDiaryAI.git
    ```
-2. Abre el archivo `index.html` directamente en tu navegador.
+2. Haz doble clic en `index.html` para abrirlo directamente en tu navegador.
