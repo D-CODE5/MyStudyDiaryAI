@@ -1,0 +1,18 @@
+# Instrucciones y memoria locales de IA
+AGENTS.md
+MEMORY.md
+.gemini/
+.opencode/
+
+# Configuración local de IntelliJ IDEA
+.idea/
+
+# Variables de entorno y claves
+.env
+.env.*
+
+# Archivos del sistema y otros editores
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/

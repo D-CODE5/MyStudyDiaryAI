@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Diario de Estudio</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main class="contenedor">
+      <header class="cabecera">
+        <h1>Diario de Estudio</h1>
+      </header>
+
+      <section class="tarjeta tarjeta-racha" aria-label="Rachas de estudio">
+        <div class="rachas-grid">
+          <div class="racha-bloque">
+            <p class="racha-etiqueta">Racha actual</p>
+            <p class="racha-valor">
+              <span aria-hidden="true">🔥</span>
+              <span id="racha-numero">0</span>
+              <span id="racha-texto" class="racha-unidad">días</span>
+            </p>
+          </div>
+
+          <div class="racha-bloque racha-bloque-mejor">
+            <p class="racha-etiqueta">Mejor racha</p>
+            <p class="racha-valor">
+              <span aria-hidden="true">🏆</span>
+              <span id="mejor-racha-numero">0</span>
+              <span id="mejor-racha-texto" class="racha-unidad">días</span>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="tarjeta" aria-labelledby="titulo-formulario">
+        <h2 id="titulo-formulario">Registrar sesión</h2>
+
+        <form id="formulario-sesion" class="formulario" novalidate>
+          <div class="campo">
+            <label for="fecha">Fecha</label>
+            <input type="date" id="fecha" name="fecha" required />
+          </div>
+
+          <div class="campo">
+            <label for="tema">Tema</label>
+            <input
+              type="text"
+              id="tema"
+              name="tema"
+              placeholder="Ej. JavaScript, Inglés, Historia..."
+              required
+            />
+          </div>
+
+          <div class="campo">
+            <label for="minutos">Minutos</label>
+            <input
+              type="number"
+              id="minutos"
+              name="minutos"
+              min="1"
+              step="1"
+              placeholder="Ej. 45"
+              required
+            />
+          </div>
+
+          <p id="mensaje-error" class="mensaje-error" role="alert" hidden></p>
+
+          <button type="submit" class="boton">Guardar sesión</button>
+        </form>
+      </section>
+
+      <section class="tarjeta" aria-labelledby="titulo-sesiones">
+        <h2 id="titulo-sesiones">Sesiones</h2>
+        <p id="estado-vacio" class="estado-vacio">
+          Todavía no hay sesiones registradas.
+        </p>
+        <ul id="lista-sesiones" class="lista-sesiones"></ul>
+      </section>
+    </main>
+  </body>
+</html>

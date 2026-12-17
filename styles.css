@@ -1,0 +1,240 @@
+:root {
+  --fondo: #f4f6f8;
+  --superficie: #ffffff;
+  --borde: #e2e8f0;
+  --texto: #1e293b;
+  --texto-suave: #64748b;
+  --primario: #2563eb;
+  --primario-hover: #1d4ed8;
+  --racha-fondo: #fff7ed;
+  --racha-borde: #fed7aa;
+  --racha-texto: #c2410c;
+  --error: #dc2626;
+  --radio: 14px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  background-color: var(--fondo);
+  color: var(--texto);
+  line-height: 1.5;
+  padding: 1.25rem 1rem 2.5rem;
+}
+
+.contenedor {
+  max-width: 600px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.cabecera {
+  padding: 0.25rem 0;
+}
+
+.cabecera h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.tarjeta {
+  background-color: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  padding: 1.25rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.tarjeta h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+/* Bloque de racha */
+.tarjeta-racha {
+  background-color: var(--racha-fondo);
+  border-color: var(--racha-borde);
+  text-align: center;
+  padding: 1.5rem 1.25rem;
+}
+
+.rachas-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.1rem;
+  align-items: center;
+}
+
+.racha-bloque-mejor {
+  padding-top: 1rem;
+  border-top: 1px solid var(--racha-borde);
+}
+
+.racha-etiqueta {
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--racha-texto);
+  margin-bottom: 0.35rem;
+}
+
+.racha-valor {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.45rem;
+  font-size: 2.75rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--texto);
+}
+
+.racha-unidad {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--texto-suave);
+}
+
+/* Formulario */
+.formulario {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.campo label {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.campo input {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--texto);
+  background-color: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+}
+
+.campo input:focus {
+  outline: 2px solid var(--primario);
+  outline-offset: 1px;
+  border-color: var(--primario);
+}
+
+.mensaje-error {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--error);
+}
+
+.boton {
+  margin-top: 0.25rem;
+  padding: 0.75rem 1rem;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #ffffff;
+  background-color: var(--primario);
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.boton:hover {
+  background-color: var(--primario-hover);
+}
+
+/* Lista de sesiones */
+.estado-vacio {
+  color: var(--texto-suave);
+  font-size: 0.95rem;
+}
+
+.lista-sesiones {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.sesion-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+}
+
+.sesion-info {
+  min-width: 0;
+}
+
+.sesion-tema {
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.sesion-fecha {
+  font-size: 0.85rem;
+  color: var(--texto-suave);
+}
+
+.sesion-minutos {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--primario);
+  background-color: #eff6ff;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+}
+
+@media (min-width: 480px) {
+  .rachas-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+
+  .racha-bloque {
+    padding-inline: 0.75rem;
+  }
+
+  .racha-bloque-mejor {
+    padding-top: 0;
+    border-top: none;
+    border-left: 1px solid var(--racha-borde);
+  }
+}
+
+@media (min-width: 520px) {
+  body {
+    padding: 2rem 1.25rem 3rem;
+  }
+
+  .racha-valor {
+    font-size: 3.25rem;
+  }
+}
