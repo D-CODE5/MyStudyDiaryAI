@@ -9,6 +9,8 @@ const elementoMinutosSemana = document.getElementById("minutos-semana");
 const elementoDiasMes = document.getElementById("dias-mes");
 const formulario = document.getElementById("formulario-sesion");
 const inputFecha = document.getElementById("fecha");
+const inputFechaPicker = document.getElementById("fecha-picker");
+const botonCalendario = document.getElementById("boton-calendario");
 const inputTema = document.getElementById("tema");
 const inputMinutos = document.getElementById("minutos");
 const mensajeError = document.getElementById("mensaje-error");
@@ -46,6 +48,40 @@ function formatearFechaLegible(fechaTexto) {
     month: "short",
     year: "numeric",
   });
+}
+
+/**
+ * Convierte "AAAA-MM-DD" a formato español "DD/MM/AAAA".
+ */
+function isoAFechaEsp(fechaIso) {
+  const [anio, mes, dia] = fechaIso.split("-");
+  return `${dia}/${mes}/${anio}`;
+}
+
+/**
+ * Convierte una fecha española "DD/MM/AAAA" (o "D/M/AAAA") a "AAAA-MM-DD" en hora local.
+ * Devuelve null si el formato o la fecha no son válidos (ej. 31/02/2026).
+ */
+function fechaEspAIso(fechaTexto) {
+  const coincidencia = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(fechaTexto.trim());
+  if (!coincidencia) {
+    return null;
+  }
+
+  const dia = Number(coincidencia[1]);
+  const mes = Number(coincidencia[2]);
+  const anio = Number(coincidencia[3]);
+  const fecha = new Date(anio, mes - 1, dia, 12, 0, 0);
+
+  if (
+    fecha.getFullYear() !== anio ||
+    fecha.getMonth() !== mes - 1 ||
+    fecha.getDate() !== dia
+  ) {
+    return null;
+  }
+
+  return obtenerFechaLocal(fecha);
 }
 
 // --- Persistencia en localStorage ---
@@ -287,25 +323,88 @@ function renderizarTodo(sesiones) {
 
 function prepararFechaPorDefecto() {
   const hoy = obtenerFechaLocal();
-  inputFecha.value = hoy;
-  inputFecha.max = hoy;
+  inputFecha.value = isoAFechaEsp(hoy);
+  inputFechaPicker.value = hoy;
+  inputFechaPicker.max = hoy;
 }
 
 // --- Eventos ---
 
 let sesiones = cargarSesiones();
 
+inputFecha.addEventListener("input", (evento) => {
+  const alFinal = inputFecha.selectionStart === inputFecha.value.length;
+  const esBorrado = evento.inputType && evento.inputType.startsWith("delete");
+  if (!alFinal || esBorrado || evento.data === "/") {
+    return;
+  }
+
+  // Inserta "/" automáticamente solo si el usuario escribe dígitos seguidos
+  if (/^\d{1,2}\//.test(inputFecha.value) && !/^\d{2}\//.test(inputFecha.value)) {
+    return;
+  }
+
+  const soloDigitos = inputFecha.value.replace(/\D/g, "").slice(0, 8);
+  if (soloDigitos.length > 4) {
+    inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2, 4)}/${soloDigitos.slice(4)}`;
+  } else if (soloDigitos.length > 2) {
+    inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2)}`;
+  }
+});
+
+inputFecha.addEventListener("blur", () => {
+  const fechaIso = fechaEspAIso(inputFecha.value);
+  if (!fechaIso) {
+    return;
+  }
+  inputFecha.value = isoAFechaEsp(fechaIso);
+  if (fechaIso <= obtenerFechaLocal()) {
+    inputFechaPicker.value = fechaIso;
+  }
+});
+
+botonCalendario.addEventListener("click", () => {
+  const hoy = obtenerFechaLocal();
+  inputFechaPicker.max = hoy;
+  const fechaActualIso = fechaEspAIso(inputFecha.value);
+  inputFechaPicker.value = fechaActualIso && fechaActualIso <= hoy ? fechaActualIso : hoy;
+
+  try {
+    if (typeof inputFechaPicker.showPicker === "function") {
+      inputFechaPicker.showPicker();
+      return;
+    }
+  } catch {
+    // Fallback para navegadores sin showPicker o si se bloquea la llamada
+  }
+  inputFechaPicker.click();
+});
+
+inputFechaPicker.addEventListener("change", () => {
+  if (!inputFechaPicker.value) {
+    return;
+  }
+  inputFecha.value = isoAFechaEsp(inputFechaPicker.value);
+  limpiarError();
+});
+
 formulario.addEventListener("submit", (evento) => {
   evento.preventDefault();
   limpiarError();
 
-  const date = inputFecha.value;
+  const fechaTexto = inputFecha.value.trim();
   const topic = inputTema.value.trim();
   const minutes = Number(inputMinutos.value);
   const hoy = obtenerFechaLocal();
 
+  if (!fechaTexto) {
+    mostrarError("Introduce una fecha.");
+    return;
+  }
+
+  const date = fechaEspAIso(fechaTexto);
   if (!date) {
-    mostrarError("Selecciona una fecha.");
+    mostrarError("Usa el formato DD/MM/AAAA con una fecha válida.");
     return;
   }
 

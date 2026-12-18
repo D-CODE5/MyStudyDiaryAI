@@ -202,6 +202,54 @@ body {
   box-shadow: 0 0 0 3px rgba(21, 94, 99, 0.2);
 }
 
+.selector-fecha {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.selector-fecha #fecha {
+  padding-right: 2.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.boton-calendario {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--primario);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.boton-calendario:hover {
+  background-color: var(--primario-suave);
+}
+
+.boton-calendario:focus-visible {
+  outline: 2px solid var(--primario);
+  outline-offset: 1px;
+}
+
+.fecha-picker-oculto {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .mensaje-error {
   font-size: 0.9rem;
   font-weight: 500;
