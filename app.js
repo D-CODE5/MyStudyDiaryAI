@@ -6,6 +6,7 @@ const elementoRachaTexto = document.getElementById("racha-texto");
 const elementoMejorRachaNumero = document.getElementById("mejor-racha-numero");
 const elementoMejorRachaTexto = document.getElementById("mejor-racha-texto");
 const elementoMinutosSemana = document.getElementById("minutos-semana");
+const elementoDiasMes = document.getElementById("dias-mes");
 const formulario = document.getElementById("formulario-sesion");
 const inputFecha = document.getElementById("fecha");
 const inputTema = document.getElementById("tema");
@@ -174,6 +175,20 @@ function calcularMinutosSemana(sesiones, fechaHoy = obtenerFechaLocal()) {
 }
 
 /**
+ * Cuenta los días únicos con al menos una sesión dentro del mes y año locales actuales.
+ * Varias sesiones en el mismo día cuentan como uno y las fechas futuras no suman.
+ */
+function calcularDiasMes(sesiones, fechaHoy = obtenerFechaLocal()) {
+  const mesActual = fechaHoy.slice(0, 7);
+  const diasUnicos = new Set(
+    sesiones
+      .map((sesion) => sesion.date)
+      .filter((fecha) => fecha && fecha.startsWith(mesActual) && fecha <= fechaHoy)
+  );
+  return diasUnicos.size;
+}
+
+/**
  * Ordena las sesiones de la más reciente a la más antigua.
  * Si dos sesiones son del mismo día, aparece primero la registrada más tarde.
  */
@@ -258,9 +273,15 @@ function renderizarMinutosSemana(sesiones) {
   elementoMinutosSemana.textContent = `${totalMinutos} min`;
 }
 
+function renderizarDiasMes(sesiones) {
+  const totalDias = calcularDiasMes(sesiones);
+  elementoDiasMes.textContent = `${totalDias} ${formatearUnidadDias(totalDias)}`;
+}
+
 function renderizarTodo(sesiones) {
   renderizarRacha(sesiones);
   renderizarMinutosSemana(sesiones);
+  renderizarDiasMes(sesiones);
   renderizarSesiones(sesiones);
 }
 
