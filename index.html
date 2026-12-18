@@ -8,17 +8,15 @@
     <script src="app.js" defer></script>
   </head>
   <body>
-    <main class="contenedor">
-      <header class="cabecera">
-        <h1>Diario de Estudio</h1>
-      </header>
+    <main class="pagina">
+      <header class="portada" aria-label="Resumen de estudio">
+        <h1 class="titulo">Diario de Estudio</h1>
 
-      <section class="tarjeta tarjeta-racha" aria-label="Rachas de estudio">
         <div class="rachas-grid">
           <div class="racha-bloque">
             <p class="racha-etiqueta">Racha actual</p>
             <p class="racha-valor">
-              <span aria-hidden="true">🔥</span>
+              <span class="racha-emoji" aria-hidden="true">🔥</span>
               <span id="racha-numero">0</span>
               <span id="racha-texto" class="racha-unidad">días</span>
             </p>
@@ -27,7 +25,7 @@
           <div class="racha-bloque racha-bloque-mejor">
             <p class="racha-etiqueta">Mejor racha</p>
             <p class="racha-valor">
-              <span aria-hidden="true">🏆</span>
+              <span class="racha-emoji" aria-hidden="true">🏆</span>
               <span id="mejor-racha-numero">0</span>
               <span id="mejor-racha-texto" class="racha-unidad">días</span>
             </p>
@@ -35,66 +33,68 @@
         </div>
 
         <div class="resumenes-fila">
-          <p class="resumen-semana">
+          <p class="resumen-dato">
             <span aria-hidden="true">⏱️</span>
-            <span class="resumen-semana-etiqueta">Esta semana:</span>
-            <strong id="minutos-semana" class="resumen-semana-valor">0 min</strong>
+            <span class="resumen-etiqueta">Esta semana</span>
+            <strong id="minutos-semana" class="resumen-valor">0 min</strong>
           </p>
 
-          <p class="resumen-semana">
+          <p class="resumen-dato">
             <span aria-hidden="true">📅</span>
-            <span class="resumen-semana-etiqueta">Este mes:</span>
-            <strong id="dias-mes" class="resumen-semana-valor">0 días</strong>
+            <span class="resumen-etiqueta">Este mes</span>
+            <strong id="dias-mes" class="resumen-valor">0 días</strong>
           </p>
         </div>
-      </section>
+      </header>
 
-      <section class="tarjeta" aria-labelledby="titulo-formulario">
-        <h2 id="titulo-formulario">Registrar sesión</h2>
+      <div class="cuaderno">
+        <section class="panel-formulario" aria-labelledby="titulo-formulario">
+          <h2 id="titulo-formulario" class="seccion-titulo">Registrar sesión</h2>
 
-        <form id="formulario-sesion" class="formulario" novalidate>
-          <div class="campo">
-            <label for="fecha">Fecha</label>
-            <input type="date" id="fecha" name="fecha" required />
-          </div>
+          <form id="formulario-sesion" class="formulario" novalidate>
+            <div class="campo">
+              <label for="fecha">Fecha</label>
+              <input type="date" id="fecha" name="fecha" required />
+            </div>
 
-          <div class="campo">
-            <label for="tema">Tema</label>
-            <input
-              type="text"
-              id="tema"
-              name="tema"
-              placeholder="Ej. JavaScript, Inglés, Historia..."
-              required
-            />
-          </div>
+            <div class="campo">
+              <label for="tema">Tema</label>
+              <input
+                type="text"
+                id="tema"
+                name="tema"
+                placeholder="Ej. JavaScript, Inglés, Historia..."
+                required
+              />
+            </div>
 
-          <div class="campo">
-            <label for="minutos">Minutos</label>
-            <input
-              type="number"
-              id="minutos"
-              name="minutos"
-              min="1"
-              step="1"
-              placeholder="Ej. 45"
-              required
-            />
-          </div>
+            <div class="campo">
+              <label for="minutos">Minutos</label>
+              <input
+                type="number"
+                id="minutos"
+                name="minutos"
+                min="1"
+                step="1"
+                placeholder="Ej. 45"
+                required
+              />
+            </div>
 
-          <p id="mensaje-error" class="mensaje-error" role="alert" hidden></p>
+            <p id="mensaje-error" class="mensaje-error" role="alert" hidden></p>
 
-          <button type="submit" class="boton">Guardar sesión</button>
-        </form>
-      </section>
+            <button type="submit" class="boton">Guardar sesión</button>
+          </form>
+        </section>
 
-      <section class="tarjeta" aria-labelledby="titulo-sesiones">
-        <h2 id="titulo-sesiones">Sesiones</h2>
-        <p id="estado-vacio" class="estado-vacio">
-          Todavía no hay sesiones registradas.
-        </p>
-        <ul id="lista-sesiones" class="lista-sesiones"></ul>
-      </section>
+        <section class="panel-historial" aria-labelledby="titulo-sesiones">
+          <h2 id="titulo-sesiones" class="seccion-titulo">Historial de sesiones</h2>
+          <p id="estado-vacio" class="estado-vacio">
+            Todavía no hay sesiones registradas. Apunta la primera para empezar tu racha.
+          </p>
+          <ul id="lista-sesiones" class="lista-sesiones"></ul>
+        </section>
+      </div>
     </main>
   </body>
 </html>
