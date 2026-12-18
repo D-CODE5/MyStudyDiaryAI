@@ -5,6 +5,7 @@ const elementoRachaNumero = document.getElementById("racha-numero");
 const elementoRachaTexto = document.getElementById("racha-texto");
 const elementoMejorRachaNumero = document.getElementById("mejor-racha-numero");
 const elementoMejorRachaTexto = document.getElementById("mejor-racha-texto");
+const elementoMinutosSemana = document.getElementById("minutos-semana");
 const formulario = document.getElementById("formulario-sesion");
 const inputFecha = document.getElementById("fecha");
 const inputTema = document.getElementById("tema");
@@ -154,6 +155,25 @@ function calcularMejorRacha(sesiones, fechaHoy = obtenerFechaLocal()) {
 }
 
 /**
+ * Suma los minutos de todas las sesiones registradas entre el lunes de esta semana y hoy.
+ * Usa la fecha local y excluye fechas futuras.
+ */
+function calcularMinutosSemana(sesiones, fechaHoy = obtenerFechaLocal()) {
+  const inicio = crearFechaLocal(fechaHoy);
+  const diaSemana = inicio.getDay();
+  const diasDesdeLunes = diaSemana === 0 ? 6 : diaSemana - 1;
+  inicio.setDate(inicio.getDate() - diasDesdeLunes);
+  const inicioSemana = obtenerFechaLocal(inicio);
+
+  return sesiones.reduce((total, sesion) => {
+    if (sesion.date >= inicioSemana && sesion.date <= fechaHoy) {
+      return total + sesion.minutes;
+    }
+    return total;
+  }, 0);
+}
+
+/**
  * Ordena las sesiones de la más reciente a la más antigua.
  * Si dos sesiones son del mismo día, aparece primero la registrada más tarde.
  */
@@ -233,8 +253,14 @@ function renderizarSesiones(sesiones) {
   }
 }
 
+function renderizarMinutosSemana(sesiones) {
+  const totalMinutos = calcularMinutosSemana(sesiones);
+  elementoMinutosSemana.textContent = `${totalMinutos} min`;
+}
+
 function renderizarTodo(sesiones) {
   renderizarRacha(sesiones);
+  renderizarMinutosSemana(sesiones);
   renderizarSesiones(sesiones);
 }
 
