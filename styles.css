@@ -137,6 +137,202 @@ body {
   color: #ffffff;
 }
 
+/* Mapa de calor: últimas 12 semanas */
+.panel-heatmap {
+  --cell-size: 19px;
+  --cell-gap: 3px;
+  --weekday-width: 16px;
+  --hm-level-0: #e4eaef;
+  --hm-level-1: #bdd8d6;
+  --hm-level-2: #6ea8a5;
+  --hm-level-3: #2a7d7e;
+  --hm-level-4: #0f464a;
+  background-color: var(--hoja);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-panel);
+  padding: 1.25rem 1.25rem;
+  min-width: 0;
+}
+
+.heatmap-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.heatmap-header .seccion-titulo {
+  margin-bottom: 0;
+}
+
+.heatmap-detail {
+  min-height: 1.45em;
+  font-size: 0.9rem;
+  color: var(--tinta-suave);
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmap-scroll {
+  display: flex;
+  overflow-x: auto;
+  padding: 3px 3px 6px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.heatmap-canvas {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-inline: auto;
+}
+
+.heatmap-months-row,
+.heatmap-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.heatmap-weekday-spacer {
+  flex: 0 0 var(--weekday-width);
+}
+
+.heatmap-months {
+  display: grid;
+  grid-template-columns: repeat(12, var(--cell-size));
+  gap: var(--cell-gap);
+}
+
+.heatmap-month-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--tinta-suave);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.heatmap-weekdays {
+  flex: 0 0 var(--weekday-width);
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell-size));
+  gap: var(--cell-gap);
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--tinta-suave);
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(12, var(--cell-size));
+  grid-template-rows: repeat(7, var(--cell-size));
+  gap: var(--cell-gap);
+}
+
+.heatmap-cell {
+  width: var(--cell-size);
+  height: var(--cell-size);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background-color: var(--hm-level-0);
+  cursor: pointer;
+}
+
+.heatmap-cell:focus-visible {
+  outline: 2px solid var(--tinta);
+  outline-offset: 2px;
+}
+
+.heatmap-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+
+.heatmap-level-0 {
+  background-color: var(--hm-level-0);
+  border-color: #d5dfe7;
+}
+
+.heatmap-level-1 {
+  background-color: var(--hm-level-1);
+}
+
+.heatmap-level-2 {
+  background-color: var(--hm-level-2);
+}
+
+.heatmap-level-3 {
+  background-color: var(--hm-level-3);
+}
+
+.heatmap-level-4 {
+  background-color: var(--hm-level-4);
+}
+
+.heatmap-cell-future {
+  background-color: #f6f8fa;
+  border: 1px dashed #b7c4d0;
+}
+
+.heatmap-cell-today {
+  outline: 2px solid var(--tinta);
+  outline-offset: 1px;
+}
+
+.heatmap-legend {
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--borde);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  font-size: 0.82rem;
+  color: var(--tinta-suave);
+}
+
+.heatmap-legend-scale,
+.heatmap-legend-future {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.heatmap-legend-text {
+  font-weight: 500;
+}
+
+.heatmap-legend-ranges {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 520px) {
+  .panel-heatmap {
+    --cell-size: 24px;
+    --cell-gap: 5px;
+    padding: 1.35rem 1.5rem;
+  }
+
+  .heatmap-header {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+}
+
+@media (min-width: 760px) {
+  .panel-heatmap {
+    --cell-size: 32px;
+    --cell-gap: 7px;
+  }
+}
+
 /* Área de trabajo: formulario plano + registro cronológico abierto sobre el lienzo */
 .cuaderno {
   display: grid;

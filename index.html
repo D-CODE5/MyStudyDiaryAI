@@ -47,6 +47,62 @@
         </div>
       </header>
 
+      <section class="panel-heatmap" aria-labelledby="titulo-heatmap">
+        <div class="heatmap-header">
+          <h2 id="titulo-heatmap" class="seccion-titulo">
+            Constancia (últimas 12 semanas)
+          </h2>
+          <p id="heatmap-detail" class="heatmap-detail" aria-live="polite">
+            Señala o toca un día para ver su detalle
+          </p>
+        </div>
+
+        <div id="heatmap-scroll" class="heatmap-scroll">
+          <div class="heatmap-canvas">
+            <div class="heatmap-months-row" aria-hidden="true">
+              <span class="heatmap-weekday-spacer"></span>
+              <div id="heatmap-months" class="heatmap-months"></div>
+            </div>
+
+            <div class="heatmap-body">
+              <div class="heatmap-weekdays" aria-hidden="true">
+                <span>L</span>
+                <span></span>
+                <span>X</span>
+                <span></span>
+                <span>V</span>
+                <span></span>
+                <span></span>
+              </div>
+
+              <div
+                id="heatmap-grid"
+                class="heatmap-grid"
+                role="group"
+                aria-label="Mapa de calor de los últimos 84 días"
+              ></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="heatmap-legend" aria-label="Leyenda de intensidad">
+          <div class="heatmap-legend-scale">
+            <span class="heatmap-legend-text">Menos</span>
+            <span class="heatmap-swatch heatmap-level-0" title="0 min"></span>
+            <span class="heatmap-swatch heatmap-level-1" title="Menos de 30 min"></span>
+            <span class="heatmap-swatch heatmap-level-2" title="30–59 min"></span>
+            <span class="heatmap-swatch heatmap-level-3" title="60–119 min"></span>
+            <span class="heatmap-swatch heatmap-level-4" title="120 min o más"></span>
+            <span class="heatmap-legend-text">Más</span>
+          </div>
+          <span class="heatmap-legend-ranges">0 · &lt;30 · 30–59 · 60–119 · 120+ min</span>
+          <span class="heatmap-legend-future">
+            <span class="heatmap-swatch heatmap-cell-future" aria-hidden="true"></span>
+            <span>Futuro</span>
+          </span>
+        </div>
+      </section>
+
       <div class="cuaderno">
         <section class="panel-formulario" aria-labelledby="titulo-formulario">
           <h2 id="titulo-formulario" class="seccion-titulo">Registrar sesión</h2>

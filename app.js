@@ -1,21 +1,6 @@
 const CLAVE_STORAGE = "diario-estudio-sesiones";
-
-// Elementos del DOM
-const elementoRachaNumero = document.getElementById("racha-numero");
-const elementoRachaTexto = document.getElementById("racha-texto");
-const elementoMejorRachaNumero = document.getElementById("mejor-racha-numero");
-const elementoMejorRachaTexto = document.getElementById("mejor-racha-texto");
-const elementoMinutosSemana = document.getElementById("minutos-semana");
-const elementoDiasMes = document.getElementById("dias-mes");
-const formulario = document.getElementById("formulario-sesion");
-const inputFecha = document.getElementById("fecha");
-const inputFechaPicker = document.getElementById("fecha-picker");
-const botonCalendario = document.getElementById("boton-calendario");
-const inputTema = document.getElementById("tema");
-const inputMinutos = document.getElementById("minutos");
-const mensajeError = document.getElementById("mensaje-error");
-const listaSesiones = document.getElementById("lista-sesiones");
-const estadoVacio = document.getElementById("estado-vacio");
+const HEATMAP_WEEKS = 12;
+const HEATMAP_DEFAULT_DETAIL = "Señala o toca un día para ver su detalle";
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -84,7 +69,7 @@ function fechaEspAIso(fechaTexto) {
   return obtenerFechaLocal(fecha);
 }
 
-// --- Persistencia en localStorage ---
+// --- Normalización y lógica pura (sin DOM ni localStorage) ---
 
 function normalizarSesion(sesion) {
   if (!sesion || typeof sesion !== "object") {
@@ -103,32 +88,147 @@ function normalizarSesion(sesion) {
   return { date, topic: topic.trim(), minutes };
 }
 
-function cargarSesiones() {
-  try {
-    const datosGuardados = localStorage.getItem(CLAVE_STORAGE);
-    if (!datosGuardados) {
-      return [];
-    }
-    const sesiones = JSON.parse(datosGuardados);
-    if (!Array.isArray(sesiones)) {
-      return [];
-    }
-    // Mantiene compatibilidad si había sesiones guardadas con { fecha, tema, minutos }
-    return sesiones.map(normalizarSesion).filter(Boolean);
-  } catch {
-    return [];
+/**
+ * Validates that a "YYYY-MM-DD" string represents a real calendar date in local time.
+ */
+function isValidIsoDate(dateText) {
+  if (typeof dateText !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+    return false;
   }
+
+  const [year, month, day] = dateText.split("-").map(Number);
+  const localDate = crearFechaLocal(dateText);
+
+  return (
+    localDate.getFullYear() === year &&
+    localDate.getMonth() === month - 1 &&
+    localDate.getDate() === day
+  );
 }
 
-function guardarSesiones(sesiones) {
-  try {
-    localStorage.setItem(CLAVE_STORAGE, JSON.stringify(sesiones));
-  } catch {
-    mostrarError("No se pudieron guardar los datos en este navegador.");
-  }
+/**
+ * Returns the Monday of the week that starts the 12-week heatmap window ending on today's week.
+ */
+function getHeatmapStartDate(today) {
+  const cursor = crearFechaLocal(today);
+  const weekday = cursor.getDay();
+  const daysSinceMonday = weekday === 0 ? 6 : weekday - 1;
+  cursor.setDate(cursor.getDate() - daysSinceMonday - (HEATMAP_WEEKS - 1) * 7);
+  return obtenerFechaLocal(cursor);
 }
 
-// --- Lógica principal ---
+/**
+ * Maps daily studied minutes into discrete intensity levels 0..4 with no decimal gaps.
+ */
+function getIntensityLevel(minutes) {
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    return 0;
+  }
+  if (minutes < 30) {
+    return 1;
+  }
+  if (minutes < 60) {
+    return 2;
+  }
+  if (minutes < 120) {
+    return 3;
+  }
+  return 4;
+}
+
+/**
+ * Aggregates valid session minutes by local "YYYY-MM-DD", excluding future and invalid entries.
+ */
+function aggregateDailyMinutes(sessions, today) {
+  const totals = new Map();
+  if (!Array.isArray(sessions)) {
+    return totals;
+  }
+
+  for (const rawSession of sessions) {
+    const normalized = normalizarSesion(rawSession);
+    if (!normalized) {
+      continue;
+    }
+
+    if (!isValidIsoDate(normalized.date) || normalized.date > today) {
+      continue;
+    }
+
+    const previous = totals.get(normalized.date) || 0;
+    totals.set(normalized.date, previous + normalized.minutes);
+  }
+
+  return totals;
+}
+
+/**
+ * Builds Spanish abbreviated month labels aligned to each weekly column, preventing edge overlap.
+ */
+function getMonthLabels(weeks) {
+  const formatMonth = (isoDate) =>
+    crearFechaLocal(isoDate)
+      .toLocaleDateString("es-ES", { month: "short" })
+      .replace(".", "");
+
+  const labels = weeks.map((week, index) => {
+    const firstOfMonth = week.find((cell) => cell.date.endsWith("-01"));
+    if (firstOfMonth) {
+      return formatMonth(firstOfMonth.date);
+    }
+    return index === 0 ? formatMonth(week[0].date) : "";
+  });
+
+  if (labels[0] && labels[1]) {
+    labels[0] = "";
+  }
+
+  return labels;
+}
+
+/**
+ * Builds the 12x7 heatmap structure (84 cells, Monday to Sunday) for a given local "today".
+ */
+function buildHeatmapData(sessions, today) {
+  const startDate = getHeatmapStartDate(today);
+  const cursor = crearFechaLocal(startDate);
+  const dailyTotals = aggregateDailyMinutes(sessions, today);
+  const weeks = [];
+
+  for (let weekIndex = 0; weekIndex < HEATMAP_WEEKS; weekIndex += 1) {
+    const days = [];
+
+    for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+      const date = obtenerFechaLocal(cursor);
+      const isFuture = date > today;
+      const isToday = date === today;
+      const minutes = isFuture ? 0 : dailyTotals.get(date) || 0;
+      const level = isFuture ? null : getIntensityLevel(minutes);
+
+      days.push({ date, minutes, level, isFuture, isToday });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    weeks.push(days);
+  }
+
+  return {
+    startDate,
+    weeks,
+    monthLabels: getMonthLabels(weeks),
+  };
+}
+
+/**
+ * Formats the accessible Spanish detail string for a single heatmap cell.
+ */
+function formatHeatmapDetail(cell) {
+  const readableDate = formatearFechaLegible(cell.date);
+  if (cell.isFuture) {
+    return `${readableDate}: futuro`;
+  }
+  return `${readableDate}: ${cell.minutes} min`;
+}
 
 /**
  * Calcula los días consecutivos con al menos una sesión terminando hoy.
@@ -241,203 +341,352 @@ function ordenarSesiones(sesiones) {
     .map((entrada) => entrada.sesion);
 }
 
-// --- Interfaz ---
-
-function mostrarError(texto) {
-  mensajeError.textContent = texto;
-  mensajeError.hidden = false;
+// --- Exportación condicional para pruebas con node --test (sin romper file://) ---
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    obtenerFechaLocal,
+    crearFechaLocal,
+    formatearFechaLegible,
+    isoAFechaEsp,
+    fechaEspAIso,
+    normalizarSesion,
+    isValidIsoDate,
+    getHeatmapStartDate,
+    getIntensityLevel,
+    aggregateDailyMinutes,
+    getMonthLabels,
+    buildHeatmapData,
+    formatHeatmapDetail,
+    calcularRacha,
+    calcularMejorRacha,
+    calcularMinutosSemana,
+    calcularDiasMes,
+    ordenarSesiones,
+  };
 }
 
-function limpiarError() {
-  mensajeError.textContent = "";
-  mensajeError.hidden = true;
-}
+// --- Interfaz y persistencia (solo en navegador) ---
+if (typeof document !== "undefined") {
+  const elementoRachaNumero = document.getElementById("racha-numero");
+  const elementoRachaTexto = document.getElementById("racha-texto");
+  const elementoMejorRachaNumero = document.getElementById("mejor-racha-numero");
+  const elementoMejorRachaTexto = document.getElementById("mejor-racha-texto");
+  const elementoMinutosSemana = document.getElementById("minutos-semana");
+  const elementoDiasMes = document.getElementById("dias-mes");
+  const heatmapScroll = document.getElementById("heatmap-scroll");
+  const heatmapMonths = document.getElementById("heatmap-months");
+  const heatmapGrid = document.getElementById("heatmap-grid");
+  const heatmapDetail = document.getElementById("heatmap-detail");
+  const formulario = document.getElementById("formulario-sesion");
+  const inputFecha = document.getElementById("fecha");
+  const inputFechaPicker = document.getElementById("fecha-picker");
+  const botonCalendario = document.getElementById("boton-calendario");
+  const inputTema = document.getElementById("tema");
+  const inputMinutos = document.getElementById("minutos");
+  const mensajeError = document.getElementById("mensaje-error");
+  const listaSesiones = document.getElementById("lista-sesiones");
+  const estadoVacio = document.getElementById("estado-vacio");
 
-function formatearUnidadDias(cantidad) {
-  return cantidad === 1 ? "día" : "días";
-}
+  let hasScrolledHeatmapToEnd = false;
 
-function renderizarRacha(sesiones) {
-  const rachaActual = calcularRacha(sesiones);
-  const mejorRacha = calcularMejorRacha(sesiones);
-
-  elementoRachaNumero.textContent = String(rachaActual);
-  elementoRachaTexto.textContent = formatearUnidadDias(rachaActual);
-
-  elementoMejorRachaNumero.textContent = String(mejorRacha);
-  elementoMejorRachaTexto.textContent = formatearUnidadDias(mejorRacha);
-}
-
-function renderizarSesiones(sesiones) {
-  const sesionesOrdenadas = ordenarSesiones(sesiones);
-  listaSesiones.innerHTML = "";
-
-  if (sesionesOrdenadas.length === 0) {
-    estadoVacio.hidden = false;
-    return;
+  function cargarSesiones() {
+    try {
+      const datosGuardados = localStorage.getItem(CLAVE_STORAGE);
+      if (!datosGuardados) {
+        return [];
+      }
+      const sesiones = JSON.parse(datosGuardados);
+      if (!Array.isArray(sesiones)) {
+        return [];
+      }
+      // Mantiene compatibilidad si había sesiones guardadas con { fecha, tema, minutos }
+      return sesiones.map(normalizarSesion).filter(Boolean);
+    } catch {
+      return [];
+    }
   }
 
-  estadoVacio.hidden = true;
-
-  for (const sesion of sesionesOrdenadas) {
-    const item = document.createElement("li");
-    item.className = "sesion-item";
-
-    const info = document.createElement("div");
-    info.className = "sesion-info";
-
-    const tema = document.createElement("p");
-    tema.className = "sesion-tema";
-    tema.textContent = sesion.topic;
-
-    const fecha = document.createElement("p");
-    fecha.className = "sesion-fecha";
-    fecha.textContent = formatearFechaLegible(sesion.date);
-
-    const minutos = document.createElement("span");
-    minutos.className = "sesion-minutos";
-    minutos.textContent = `${sesion.minutes} min`;
-
-    info.append(tema, fecha);
-    item.append(info, minutos);
-    listaSesiones.append(item);
-  }
-}
-
-function renderizarMinutosSemana(sesiones) {
-  const totalMinutos = calcularMinutosSemana(sesiones);
-  elementoMinutosSemana.textContent = `${totalMinutos} min`;
-}
-
-function renderizarDiasMes(sesiones) {
-  const totalDias = calcularDiasMes(sesiones);
-  elementoDiasMes.textContent = `${totalDias} ${formatearUnidadDias(totalDias)}`;
-}
-
-function renderizarTodo(sesiones) {
-  renderizarRacha(sesiones);
-  renderizarMinutosSemana(sesiones);
-  renderizarDiasMes(sesiones);
-  renderizarSesiones(sesiones);
-}
-
-function prepararFechaPorDefecto() {
-  const hoy = obtenerFechaLocal();
-  inputFecha.value = isoAFechaEsp(hoy);
-  inputFechaPicker.value = hoy;
-  inputFechaPicker.max = hoy;
-}
-
-// --- Eventos ---
-
-let sesiones = cargarSesiones();
-
-inputFecha.addEventListener("input", (evento) => {
-  const alFinal = inputFecha.selectionStart === inputFecha.value.length;
-  const esBorrado = evento.inputType && evento.inputType.startsWith("delete");
-  if (!alFinal || esBorrado || evento.data === "/") {
-    return;
+  function guardarSesiones(sesiones) {
+    try {
+      localStorage.setItem(CLAVE_STORAGE, JSON.stringify(sesiones));
+    } catch {
+      mostrarError("No se pudieron guardar los datos en este navegador.");
+    }
   }
 
-  // Inserta "/" automáticamente solo si el usuario escribe dígitos seguidos
-  if (/^\d{1,2}\//.test(inputFecha.value) && !/^\d{2}\//.test(inputFecha.value)) {
-    return;
+  function mostrarError(texto) {
+    mensajeError.textContent = texto;
+    mensajeError.hidden = false;
   }
 
-  const soloDigitos = inputFecha.value.replace(/\D/g, "").slice(0, 8);
-  if (soloDigitos.length > 4) {
-    inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2, 4)}/${soloDigitos.slice(4)}`;
-  } else if (soloDigitos.length > 2) {
-    inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2)}`;
+  function limpiarError() {
+    mensajeError.textContent = "";
+    mensajeError.hidden = true;
   }
-});
 
-inputFecha.addEventListener("blur", () => {
-  const fechaIso = fechaEspAIso(inputFecha.value);
-  if (!fechaIso) {
-    return;
+  function formatearUnidadDias(cantidad) {
+    return cantidad === 1 ? "día" : "días";
   }
-  inputFecha.value = isoAFechaEsp(fechaIso);
-  if (fechaIso <= obtenerFechaLocal()) {
-    inputFechaPicker.value = fechaIso;
+
+  function renderizarRacha(sesiones) {
+    const rachaActual = calcularRacha(sesiones);
+    const mejorRacha = calcularMejorRacha(sesiones);
+
+    elementoRachaNumero.textContent = String(rachaActual);
+    elementoRachaTexto.textContent = formatearUnidadDias(rachaActual);
+
+    elementoMejorRachaNumero.textContent = String(mejorRacha);
+    elementoMejorRachaTexto.textContent = formatearUnidadDias(mejorRacha);
   }
-});
 
-botonCalendario.addEventListener("click", () => {
-  const hoy = obtenerFechaLocal();
-  inputFechaPicker.max = hoy;
-  const fechaActualIso = fechaEspAIso(inputFecha.value);
-  inputFechaPicker.value = fechaActualIso && fechaActualIso <= hoy ? fechaActualIso : hoy;
+  function renderizarMinutosSemana(sesiones) {
+    const totalMinutos = calcularMinutosSemana(sesiones);
+    elementoMinutosSemana.textContent = `${totalMinutos} min`;
+  }
 
-  try {
-    if (typeof inputFechaPicker.showPicker === "function") {
-      inputFechaPicker.showPicker();
+  function renderizarDiasMes(sesiones) {
+    const totalDias = calcularDiasMes(sesiones);
+    elementoDiasMes.textContent = `${totalDias} ${formatearUnidadDias(totalDias)}`;
+  }
+
+  function resetHeatmapDetail() {
+    heatmapDetail.textContent = HEATMAP_DEFAULT_DETAIL;
+  }
+
+  function renderHeatmap(sesiones) {
+    const today = obtenerFechaLocal();
+    const { weeks, monthLabels } = buildHeatmapData(sesiones, today);
+
+    heatmapMonths.innerHTML = "";
+    for (const label of monthLabels) {
+      const monthEl = document.createElement("span");
+      monthEl.className = "heatmap-month-label";
+      monthEl.textContent = label;
+      heatmapMonths.append(monthEl);
+    }
+
+    heatmapGrid.innerHTML = "";
+    for (const week of weeks) {
+      for (const cell of week) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "heatmap-cell";
+
+        if (cell.isFuture) {
+          button.classList.add("heatmap-cell-future");
+        } else {
+          button.classList.add(`heatmap-level-${cell.level}`);
+        }
+
+        if (cell.isToday) {
+          button.classList.add("heatmap-cell-today");
+        }
+
+        const detail = formatHeatmapDetail(cell);
+        button.setAttribute("aria-label", detail);
+        button.dataset.detail = detail;
+        heatmapGrid.append(button);
+      }
+    }
+
+    if (!hasScrolledHeatmapToEnd) {
+      heatmapScroll.scrollLeft = heatmapScroll.scrollWidth;
+      hasScrolledHeatmapToEnd = true;
+    }
+  }
+
+  function renderizarSesiones(sesiones) {
+    const sesionesOrdenadas = ordenarSesiones(sesiones);
+    listaSesiones.innerHTML = "";
+
+    if (sesionesOrdenadas.length === 0) {
+      estadoVacio.hidden = false;
       return;
     }
-  } catch {
-    // Fallback para navegadores sin showPicker o si se bloquea la llamada
-  }
-  inputFechaPicker.click();
-});
 
-inputFechaPicker.addEventListener("change", () => {
-  if (!inputFechaPicker.value) {
-    return;
-  }
-  inputFecha.value = isoAFechaEsp(inputFechaPicker.value);
-  limpiarError();
-});
+    estadoVacio.hidden = true;
 
-formulario.addEventListener("submit", (evento) => {
-  evento.preventDefault();
-  limpiarError();
+    for (const sesion of sesionesOrdenadas) {
+      const item = document.createElement("li");
+      item.className = "sesion-item";
 
-  const fechaTexto = inputFecha.value.trim();
-  const topic = inputTema.value.trim();
-  const minutes = Number(inputMinutos.value);
-  const hoy = obtenerFechaLocal();
+      const info = document.createElement("div");
+      info.className = "sesion-info";
 
-  if (!fechaTexto) {
-    mostrarError("Introduce una fecha.");
-    return;
-  }
+      const tema = document.createElement("p");
+      tema.className = "sesion-tema";
+      tema.textContent = sesion.topic;
 
-  const date = fechaEspAIso(fechaTexto);
-  if (!date) {
-    mostrarError("Usa el formato DD/MM/AAAA con una fecha válida.");
-    return;
+      const fecha = document.createElement("p");
+      fecha.className = "sesion-fecha";
+      fecha.textContent = formatearFechaLegible(sesion.date);
+
+      const minutos = document.createElement("span");
+      minutos.className = "sesion-minutos";
+      minutos.textContent = `${sesion.minutes} min`;
+
+      info.append(tema, fecha);
+      item.append(info, minutos);
+      listaSesiones.append(item);
+    }
   }
 
-  if (date > hoy) {
-    mostrarError("La fecha no puede ser futura.");
-    return;
+  function renderizarTodo(sesiones) {
+    renderizarRacha(sesiones);
+    renderizarMinutosSemana(sesiones);
+    renderizarDiasMes(sesiones);
+    renderHeatmap(sesiones);
+    renderizarSesiones(sesiones);
   }
 
-  if (!topic) {
-    mostrarError("Escribe el tema que has estudiado.");
-    return;
+  function prepararFechaPorDefecto() {
+    const hoy = obtenerFechaLocal();
+    inputFecha.value = isoAFechaEsp(hoy);
+    inputFechaPicker.value = hoy;
+    inputFechaPicker.max = hoy;
   }
 
-  if (!Number.isFinite(minutes) || minutes <= 0) {
-    mostrarError("Introduce un número de minutos mayor que 0.");
-    return;
+  function showCellDetail(target) {
+    const cellButton = target.closest(".heatmap-cell");
+    if (!cellButton) {
+      return;
+    }
+    heatmapDetail.textContent = cellButton.dataset.detail;
   }
 
-  const nuevaSesion = {
-    date,
-    topic,
-    minutes,
-  };
+  let sesiones = cargarSesiones();
 
-  sesiones.push(nuevaSesion);
-  guardarSesiones(sesiones);
-  renderizarTodo(sesiones);
+  heatmapGrid.addEventListener("pointerover", (event) => {
+    showCellDetail(event.target);
+  });
 
-  formulario.reset();
+  heatmapGrid.addEventListener("focusin", (event) => {
+    showCellDetail(event.target);
+  });
+
+  heatmapGrid.addEventListener("click", (event) => {
+    showCellDetail(event.target);
+  });
+
+  heatmapGrid.addEventListener("pointerleave", resetHeatmapDetail);
+  heatmapGrid.addEventListener("focusout", resetHeatmapDetail);
+
+  heatmapGrid.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      resetHeatmapDetail();
+      if (document.activeElement && heatmapGrid.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+    }
+  });
+
+  inputFecha.addEventListener("input", (evento) => {
+    const alFinal = inputFecha.selectionStart === inputFecha.value.length;
+    const esBorrado = evento.inputType && evento.inputType.startsWith("delete");
+    if (!alFinal || esBorrado || evento.data === "/") {
+      return;
+    }
+
+    // Inserta "/" automáticamente solo si el usuario escribe dígitos seguidos
+    if (/^\d{1,2}\//.test(inputFecha.value) && !/^\d{2}\//.test(inputFecha.value)) {
+      return;
+    }
+
+    const soloDigitos = inputFecha.value.replace(/\D/g, "").slice(0, 8);
+    if (soloDigitos.length > 4) {
+      inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2, 4)}/${soloDigitos.slice(4)}`;
+    } else if (soloDigitos.length > 2) {
+      inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2)}`;
+    }
+  });
+
+  inputFecha.addEventListener("blur", () => {
+    const fechaIso = fechaEspAIso(inputFecha.value);
+    if (!fechaIso) {
+      return;
+    }
+    inputFecha.value = isoAFechaEsp(fechaIso);
+    if (fechaIso <= obtenerFechaLocal()) {
+      inputFechaPicker.value = fechaIso;
+    }
+  });
+
+  botonCalendario.addEventListener("click", () => {
+    const hoy = obtenerFechaLocal();
+    inputFechaPicker.max = hoy;
+    const fechaActualIso = fechaEspAIso(inputFecha.value);
+    inputFechaPicker.value = fechaActualIso && fechaActualIso <= hoy ? fechaActualIso : hoy;
+
+    try {
+      if (typeof inputFechaPicker.showPicker === "function") {
+        inputFechaPicker.showPicker();
+        return;
+      }
+    } catch {
+      // Fallback para navegadores sin showPicker o si se bloquea la llamada
+    }
+    inputFechaPicker.click();
+  });
+
+  inputFechaPicker.addEventListener("change", () => {
+    if (!inputFechaPicker.value) {
+      return;
+    }
+    inputFecha.value = isoAFechaEsp(inputFechaPicker.value);
+    limpiarError();
+  });
+
+  formulario.addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    limpiarError();
+
+    const fechaTexto = inputFecha.value.trim();
+    const topic = inputTema.value.trim();
+    const minutes = Number(inputMinutos.value);
+    const hoy = obtenerFechaLocal();
+
+    if (!fechaTexto) {
+      mostrarError("Introduce una fecha.");
+      return;
+    }
+
+    const date = fechaEspAIso(fechaTexto);
+    if (!date) {
+      mostrarError("Usa el formato DD/MM/AAAA con una fecha válida.");
+      return;
+    }
+
+    if (date > hoy) {
+      mostrarError("La fecha no puede ser futura.");
+      return;
+    }
+
+    if (!topic) {
+      mostrarError("Escribe el tema que has estudiado.");
+      return;
+    }
+
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      mostrarError("Introduce un número de minutos mayor que 0.");
+      return;
+    }
+
+    const nuevaSesion = {
+      date,
+      topic,
+      minutes,
+    };
+
+    sesiones.push(nuevaSesion);
+    guardarSesiones(sesiones);
+    renderizarTodo(sesiones);
+
+    formulario.reset();
+    prepararFechaPorDefecto();
+    inputTema.focus();
+  });
+
+  // Inicialización al cargar la página
   prepararFechaPorDefecto();
-  inputTema.focus();
-});
-
-// Inicialización al cargar la página
-prepararFechaPorDefecto();
-renderizarTodo(sesiones);
+  renderizarTodo(sesiones);
+}
