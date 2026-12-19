@@ -16,6 +16,15 @@ const THEME_META_COLORS = {
   dark: "#111a21",
 };
 const THEME_TRANSITION_MS = 150;
+const NOTE_MAX_LENGTH = 280;
+const NOTE_WARN_THRESHOLD = 250;
+const NOTES_CLEANUP_DAYS = 30;
+const NOTES_CLEANUP_ENABLED_KEY = "diario-estudio-notas-limpieza-30d";
+const LAST_VISIT_STORAGE_KEY = "diario-estudio-ultima-visita";
+const NOTE_TOO_LONG_ERROR =
+  "Acorta la nota a 280 caracteres o menos para poder guardarla.";
+const NOTE_COUNTER_WARN_LABEL = "Cerca del límite";
+const NOTE_COUNTER_LIMIT_LABEL = "Límite alcanzado";
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -101,6 +110,11 @@ function normalizarSesion(sesion) {
 
   if (!date || typeof topic !== "string" || !topic.trim() || !Number.isFinite(minutes) || minutes <= 0) {
     return null;
+  }
+
+  const note = normalizeSessionNote(sesion.note) ?? normalizeSessionNote(sesion.nota);
+  if (note !== null) {
+    return { date, topic: topic.trim(), minutes, note };
   }
 
   return { date, topic: topic.trim(), minutes };
@@ -592,6 +606,215 @@ function getNextTheme(currentTheme) {
     : THEME_DARK;
 }
 
+/**
+ * Unifies CRLF and CR line breaks to a single LF unit (1 UTF-16 code unit).
+ */
+function normalizeLineBreaks(text) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text.replace(/\r\n|\r/g, "\n");
+}
+
+/**
+ * Truncates text to at most maxLen UTF-16 code units without splitting a Unicode surrogate pair.
+ */
+function truncateSafeUtf16(text, maxLen = NOTE_MAX_LENGTH) {
+  if (typeof text !== "string" || maxLen <= 0) {
+    return "";
+  }
+  if (text.length <= maxLen) {
+    return text;
+  }
+
+  const lastUnit = text.charCodeAt(maxLen - 1);
+  const nextUnit = text.charCodeAt(maxLen);
+  if (
+    lastUnit >= 0xd800 &&
+    lastUnit <= 0xdbff &&
+    nextUnit >= 0xdc00 &&
+    nextUnit <= 0xdfff
+  ) {
+    return text.slice(0, maxLen - 1);
+  }
+
+  return text.slice(0, maxLen);
+}
+
+/**
+ * Trims Unicode whitespace, line breaks, and zero-width spaces (U+200B) from both ends.
+ */
+function trimNoteEdges(text) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  return text.replace(/^[\s\u200B]+|[\s\u200B]+$/g, "");
+}
+
+/**
+ * Normalizes an optional session note and returns null when empty or non-string.
+ */
+function normalizeSessionNote(rawNote, maxLen = NOTE_MAX_LENGTH) {
+  if (typeof rawNote !== "string") {
+    return null;
+  }
+
+  let value = trimNoteEdges(normalizeLineBreaks(rawNote));
+  if (!value) {
+    return null;
+  }
+
+  if (value.length > maxLen) {
+    value = trimNoteEdges(truncateSafeUtf16(value, maxLen));
+  }
+
+  return value || null;
+}
+
+/**
+ * Computes the live UTF-16 character counter state using unified line breaks without trimming edges.
+ */
+function getNoteCounterState(
+  rawText,
+  maxLen = NOTE_MAX_LENGTH,
+  warnThreshold = NOTE_WARN_THRESHOLD
+) {
+  const count = normalizeLineBreaks(rawText).length;
+  if (count > maxLen) {
+    return { count, status: "overflow", label: NOTE_COUNTER_LIMIT_LABEL };
+  }
+  if (count === maxLen) {
+    return { count, status: "limit", label: NOTE_COUNTER_LIMIT_LABEL };
+  }
+  if (count >= warnThreshold) {
+    return { count, status: "warning", label: NOTE_COUNTER_WARN_LABEL };
+  }
+  return { count, status: "normal", label: "" };
+}
+
+/**
+ * Counts signed local calendar days between two strict "YYYY-MM-DD" dates using local noon iteration.
+ * Returns null if either date is invalid, and a negative count if fromIsoDate is after toIsoDate.
+ */
+function getCalendarDaysBetween(fromIsoDate, toIsoDate) {
+  if (!isValidIsoDate(fromIsoDate) || !isValidIsoDate(toIsoDate)) {
+    return null;
+  }
+  if (fromIsoDate === toIsoDate) {
+    return 0;
+  }
+
+  const isForward = fromIsoDate < toIsoDate;
+  const start = isForward ? fromIsoDate : toIsoDate;
+  const end = isForward ? toIsoDate : fromIsoDate;
+  const cursor = crearFechaLocal(start);
+  let days = 0;
+
+  while (obtenerFechaLocal(cursor) !== end) {
+    cursor.setDate(cursor.getDate() + 1);
+    days += 1;
+  }
+
+  return isForward ? days : -days;
+}
+
+/**
+ * Normalizes the stored 30-day cleanup preference into "enabled", "disabled", or fail-safe "corrupt".
+ */
+function normalizeCleanupPreference(rawValue) {
+  if (rawValue === null || rawValue === "true") {
+    return "enabled";
+  }
+  if (rawValue === "false") {
+    return "disabled";
+  }
+  return "corrupt";
+}
+
+/**
+ * Decides whether automatic note cleanup should run on initial load (fail-safe: enabled and >= 30 days).
+ */
+function shouldClearNotes(lastVisitIso, cleanupState, today) {
+  if (
+    cleanupState !== "enabled" ||
+    !isValidIsoDate(today) ||
+    !isValidIsoDate(lastVisitIso)
+  ) {
+    return false;
+  }
+
+  const days = getCalendarDaysBetween(lastVisitIso, today);
+  return days !== null && days >= NOTES_CLEANUP_DAYS;
+}
+
+/**
+ * Removes note and legacy nota properties from raw session objects without mutating inputs.
+ * Counts in removedCount only valid, non-future sessions that contained a valid non-empty note.
+ */
+function clearSessionNotes(rawSessions, today) {
+  if (!Array.isArray(rawSessions)) {
+    return { sessions: [], removedCount: 0, changed: false };
+  }
+
+  const todayValid = isValidIsoDate(today);
+  const sessions = [];
+  let removedCount = 0;
+  let changed = false;
+
+  for (const rawSession of rawSessions) {
+    if (!rawSession || typeof rawSession !== "object" || Array.isArray(rawSession)) {
+      sessions.push(rawSession);
+      continue;
+    }
+
+    const hasNote = Object.prototype.hasOwnProperty.call(rawSession, "note");
+    const hasNota = Object.prototype.hasOwnProperty.call(rawSession, "nota");
+
+    if (hasNote || hasNota) {
+      const normalized = normalizarSesion(rawSession);
+      if (
+        normalized &&
+        todayValid &&
+        isValidIsoDate(normalized.date) &&
+        normalized.date <= today &&
+        typeof normalized.note === "string"
+      ) {
+        removedCount += 1;
+      }
+
+      const copy = { ...rawSession };
+      delete copy.note;
+      delete copy.nota;
+      sessions.push(copy);
+      changed = true;
+    } else {
+      sessions.push(rawSession);
+    }
+  }
+
+  return { sessions, removedCount, changed };
+}
+
+/**
+ * Formats the exact Spanish cleanup notice for the number of removed valid notes.
+ */
+function formatCleanupNotice(removedCount) {
+  if (!Number.isFinite(removedCount) || removedCount <= 0) {
+    return "";
+  }
+  if (removedCount === 1) {
+    return "Se ha eliminado 1 nota tras 30 o más días sin entrar.";
+  }
+  return `Se han eliminado ${removedCount} notas tras 30 o más días sin entrar.`;
+}
+
+/**
+ * Builds a deterministic in-memory key to preserve expanded note state without persisting IDs.
+ */
+function buildSessionNoteKey(session, occurrence) {
+  return `${session.date}|${session.topic}|${session.minutes}|${session.note || ""}|${occurrence}`;
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -624,6 +847,17 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeStoredTheme,
     resolveEffectiveTheme,
     getNextTheme,
+    normalizeLineBreaks,
+    truncateSafeUtf16,
+    trimNoteEdges,
+    normalizeSessionNote,
+    getNoteCounterState,
+    getCalendarDaysBetween,
+    normalizeCleanupPreference,
+    shouldClearNotes,
+    clearSessionNotes,
+    formatCleanupNotice,
+    buildSessionNoteKey,
   };
 }
 
@@ -656,14 +890,26 @@ if (typeof document !== "undefined") {
   const botonCalendario = document.getElementById("boton-calendario");
   const inputTema = document.getElementById("tema");
   const inputMinutos = document.getElementById("minutos");
+  const inputNota = document.getElementById("nota");
+  const notaEstadoVisual = document.getElementById("nota-estado-visual");
+  const notaContador = document.getElementById("nota-contador");
+  const notaAnuncioLimite = document.getElementById("nota-anuncio-limite");
   const mensajeError = document.getElementById("mensaje-error");
   const listaSesiones = document.getElementById("lista-sesiones");
   const estadoVacio = document.getElementById("estado-vacio");
+  const notesCleanupToggle = document.getElementById("notes-cleanup-toggle");
+  const notesCleanupNotice = document.getElementById("notes-cleanup-notice");
+  const notesCleanupNoticeText = document.getElementById("notes-cleanup-notice-text");
+  const notesCleanupNoticeClose = document.getElementById("notes-cleanup-notice-close");
   const themeToggle = document.getElementById("theme-toggle");
   const metaThemeColor = document.querySelector('meta[name="theme-color"]');
 
   let hasScrolledHeatmapToEnd = false;
   let themeTransitionTimer = null;
+  let lastNoteCounterStatus = "normal";
+  const expandedNoteKeys = new Set();
+  let renderedNoteEntries = [];
+  let noteOverflowFrame = null;
 
   function getMediaQueryList(query) {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -765,28 +1011,67 @@ if (typeof document !== "undefined") {
     }
   }
 
-  function cargarSesiones() {
+  function readRawSessionsSafe() {
     try {
       const datosGuardados = localStorage.getItem(CLAVE_STORAGE);
       if (!datosGuardados) {
-        return [];
+        return { ok: true, rawSessions: [] };
       }
       const sesiones = JSON.parse(datosGuardados);
       if (!Array.isArray(sesiones)) {
-        return [];
+        return { ok: false, rawSessions: [] };
       }
-      // Mantiene compatibilidad si había sesiones guardadas con { fecha, tema, minutos }
-      return sesiones.map(normalizarSesion).filter(Boolean);
+      return { ok: true, rawSessions: sesiones };
     } catch {
-      return [];
+      return { ok: false, rawSessions: [] };
     }
   }
 
   function guardarSesiones(sesiones) {
     try {
       localStorage.setItem(CLAVE_STORAGE, JSON.stringify(sesiones));
+      return true;
     } catch {
-      mostrarError("No se pudieron guardar los datos en este navegador.");
+      return false;
+    }
+  }
+
+  function loadCleanupPreference() {
+    let raw;
+    try {
+      raw = localStorage.getItem(NOTES_CLEANUP_ENABLED_KEY);
+    } catch {
+      return "corrupt";
+    }
+    return normalizeCleanupPreference(raw);
+  }
+
+  function saveCleanupPreference(enabled) {
+    try {
+      localStorage.setItem(NOTES_CLEANUP_ENABLED_KEY, enabled ? "true" : "false");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function loadLastVisitSafe() {
+    try {
+      return { ok: true, value: localStorage.getItem(LAST_VISIT_STORAGE_KEY) };
+    } catch {
+      return { ok: false, value: null };
+    }
+  }
+
+  function saveLastVisit(isoDate) {
+    if (!isValidIsoDate(isoDate)) {
+      return false;
+    }
+    try {
+      localStorage.setItem(LAST_VISIT_STORAGE_KEY, isoDate);
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -951,9 +1236,62 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function updateNoteOverflowStates() {
+    if (renderedNoteEntries.length === 0) {
+      return;
+    }
+
+    // Batch 1 (write): clamp all notes temporarily to measure 2-line overflow accurately.
+    for (const entry of renderedNoteEntries) {
+      entry.noteElement.classList.add("is-clamped");
+    }
+
+    // Batch 2 (read): measure heights in one pass to avoid layout thrashing.
+    const overflowStates = renderedNoteEntries.map(
+      (entry) => entry.noteElement.scrollHeight > entry.noteElement.clientHeight + 1
+    );
+
+    // Batch 3 (write): apply final visibility, clamp class, and ARIA state.
+    for (let i = 0; i < renderedNoteEntries.length; i += 1) {
+      const entry = renderedNoteEntries[i];
+      const overflows = overflowStates[i];
+      const isExpanded = expandedNoteKeys.has(entry.noteKey);
+
+      if (overflows) {
+        entry.noteElement.classList.toggle("is-clamped", !isExpanded);
+        entry.toggleButton.hidden = false;
+        entry.toggleButton.setAttribute("aria-expanded", String(isExpanded));
+        entry.toggleButton.textContent = isExpanded ? "Ver menos" : "Ver más";
+      } else {
+        entry.noteElement.classList.remove("is-clamped");
+        entry.toggleButton.hidden = true;
+        entry.toggleButton.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+
+  function scheduleNoteOverflowUpdate() {
+    if (noteOverflowFrame !== null) {
+      return;
+    }
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.requestAnimationFrame === "function"
+    ) {
+      noteOverflowFrame = window.requestAnimationFrame(() => {
+        noteOverflowFrame = null;
+        updateNoteOverflowStates();
+      });
+    } else {
+      updateNoteOverflowStates();
+    }
+  }
+
   function renderizarSesiones(sesiones) {
     const sesionesOrdenadas = ordenarSesiones(sesiones);
     listaSesiones.innerHTML = "";
+    renderedNoteEntries = [];
 
     if (sesionesOrdenadas.length === 0) {
       estadoVacio.hidden = false;
@@ -961,6 +1299,30 @@ if (typeof document !== "undefined") {
     }
 
     estadoVacio.hidden = true;
+
+    // Assign occurrence indices in registration order so new duplicates added on top
+    // never shift the temporal expansion key of existing sessions.
+    const occurrenceCounts = new Map();
+    const noteKeysBySession = new Map();
+    for (const sesion of sesiones) {
+      if (!sesion || typeof sesion.note !== "string" || !sesion.note) {
+        continue;
+      }
+
+      const baseKey = buildSessionNoteKey(sesion, 0);
+      const occurrence = (occurrenceCounts.get(baseKey) || 0) + 1;
+      occurrenceCounts.set(baseKey, occurrence);
+
+      const noteKey = buildSessionNoteKey(sesion, occurrence);
+      const existingKeys = noteKeysBySession.get(sesion);
+      if (existingKeys) {
+        existingKeys.push(noteKey);
+      } else {
+        noteKeysBySession.set(sesion, [noteKey]);
+      }
+    }
+
+    let noteElementIndex = 0;
 
     for (const sesion of sesionesOrdenadas) {
       const item = document.createElement("li");
@@ -982,9 +1344,60 @@ if (typeof document !== "undefined") {
       minutos.textContent = `${sesion.minutes} min`;
 
       info.append(tema, fecha);
+
+      if (typeof sesion.note === "string" && sesion.note) {
+        const queuedKeys = noteKeysBySession.get(sesion);
+        const noteKey =
+          queuedKeys && queuedKeys.length > 0
+            ? queuedKeys.pop()
+            : buildSessionNoteKey(sesion, 1);
+        const isExpanded = expandedNoteKeys.has(noteKey);
+        noteElementIndex += 1;
+
+        const noteBlock = document.createElement("div");
+        noteBlock.className = "sesion-nota-bloque";
+        noteBlock.dataset.noteKey = noteKey;
+
+        const noteElement = document.createElement("p");
+        noteElement.className = "sesion-nota";
+        noteElement.id = `sesion-nota-${noteElementIndex}`;
+        noteElement.textContent = sesion.note;
+        if (!isExpanded) {
+          noteElement.classList.add("is-clamped");
+        }
+
+        const toggleButton = document.createElement("button");
+        toggleButton.type = "button";
+        toggleButton.className = "sesion-nota-toggle";
+        toggleButton.hidden = true;
+        toggleButton.setAttribute("aria-controls", noteElement.id);
+        toggleButton.setAttribute("aria-expanded", String(isExpanded));
+        toggleButton.textContent = isExpanded ? "Ver menos" : "Ver más";
+
+        toggleButton.addEventListener("click", () => {
+          const nextExpanded = !expandedNoteKeys.has(noteKey);
+          if (nextExpanded) {
+            expandedNoteKeys.add(noteKey);
+          } else {
+            expandedNoteKeys.delete(noteKey);
+          }
+
+          noteElement.classList.toggle("is-clamped", !nextExpanded);
+          toggleButton.setAttribute("aria-expanded", String(nextExpanded));
+          toggleButton.textContent = nextExpanded ? "Ver menos" : "Ver más";
+          toggleButton.focus();
+        });
+
+        noteBlock.append(noteElement, toggleButton);
+        info.append(noteBlock);
+        renderedNoteEntries.push({ noteElement, toggleButton, noteKey });
+      }
+
       item.append(info, minutos);
       listaSesiones.append(item);
     }
+
+    scheduleNoteOverflowUpdate();
   }
 
   function renderizarTodo(sesiones) {
@@ -1011,7 +1424,95 @@ if (typeof document !== "undefined") {
     heatmapDetail.textContent = cellButton.dataset.detail;
   }
 
-  let sesiones = cargarSesiones();
+  function showCleanupNotice(message) {
+    if (!notesCleanupNotice || !notesCleanupNoticeText || !message) {
+      return;
+    }
+    notesCleanupNoticeText.textContent = message;
+    notesCleanupNotice.hidden = false;
+  }
+
+  function hideCleanupNotice() {
+    if (!notesCleanupNotice || !notesCleanupNoticeText) {
+      return;
+    }
+    notesCleanupNoticeText.textContent = "";
+    notesCleanupNotice.hidden = true;
+  }
+
+  function updateNoteCounter() {
+    if (!inputNota || !notaContador) {
+      return;
+    }
+
+    const state = getNoteCounterState(inputNota.value);
+    notaContador.textContent = `${state.count} / ${NOTE_MAX_LENGTH}`;
+    notaContador.classList.toggle("is-warning", state.status === "warning");
+    notaContador.classList.toggle("is-limit", state.status === "limit");
+    notaContador.classList.toggle("is-overflow", state.status === "overflow");
+
+    if (notaEstadoVisual) {
+      notaEstadoVisual.classList.toggle("is-warning", state.status === "warning");
+      notaEstadoVisual.classList.toggle("is-limit", state.status === "limit");
+      notaEstadoVisual.classList.toggle("is-overflow", state.status === "overflow");
+      if (state.label) {
+        notaEstadoVisual.textContent = state.label;
+        notaEstadoVisual.hidden = false;
+      } else {
+        notaEstadoVisual.textContent = "";
+        notaEstadoVisual.hidden = true;
+      }
+    }
+
+    if (notaAnuncioLimite) {
+      if (state.status === "limit" && lastNoteCounterStatus !== "limit") {
+        notaAnuncioLimite.textContent = "";
+        void notaAnuncioLimite.offsetWidth;
+        notaAnuncioLimite.textContent = NOTE_COUNTER_LIMIT_LABEL;
+      } else if (state.status !== "limit" && state.status !== "overflow") {
+        notaAnuncioLimite.textContent = "";
+      }
+    }
+
+    lastNoteCounterStatus = state.status;
+  }
+
+  // Limpieza automática fail-safe evaluada solo en la carga inicial (sin temporizadores)
+  const initialToday = obtenerFechaLocal();
+  let rawSessionsResult = readRawSessionsSafe();
+  let cleanupState = loadCleanupPreference();
+  const lastVisitResult = loadLastVisitSafe();
+  let pendingCleanupNotice = "";
+
+  if (rawSessionsResult.ok && lastVisitResult.ok) {
+    if (cleanupState === "enabled") {
+      if (shouldClearNotes(lastVisitResult.value, cleanupState, initialToday)) {
+        const cleanupResult = clearSessionNotes(
+          rawSessionsResult.rawSessions,
+          initialToday
+        );
+        if (cleanupResult.changed) {
+          const saved = guardarSesiones(cleanupResult.sessions);
+          if (saved) {
+            rawSessionsResult = { ok: true, rawSessions: cleanupResult.sessions };
+            saveLastVisit(initialToday);
+            if (cleanupResult.removedCount > 0) {
+              pendingCleanupNotice = formatCleanupNotice(cleanupResult.removedCount);
+            }
+          }
+        } else {
+          saveLastVisit(initialToday);
+        }
+      } else {
+        saveLastVisit(initialToday);
+      }
+    } else if (cleanupState === "disabled") {
+      saveLastVisit(initialToday);
+    }
+  }
+
+  // Mantiene compatibilidad si había sesiones guardadas con { fecha, tema, minutos, nota }
+  const sesiones = rawSessionsResult.rawSessions.map(normalizarSesion).filter(Boolean);
   let weeklyGoal = loadWeeklyGoal();
   let isGoalEditorOpen = false;
 
@@ -1164,6 +1665,61 @@ if (typeof document !== "undefined") {
     limpiarError();
   });
 
+  if (inputNota) {
+    inputNota.addEventListener("input", () => {
+      updateNoteCounter();
+      if (
+        !mensajeError.hidden &&
+        mensajeError.textContent === NOTE_TOO_LONG_ERROR &&
+        normalizeLineBreaks(inputNota.value).length <= NOTE_MAX_LENGTH
+      ) {
+        limpiarError();
+      }
+    });
+  }
+
+  if (notesCleanupToggle) {
+    notesCleanupToggle.addEventListener("change", () => {
+      const enabled = notesCleanupToggle.checked;
+      cleanupState = enabled ? "enabled" : "disabled";
+      saveCleanupPreference(enabled);
+      if (enabled) {
+        saveLastVisit(obtenerFechaLocal());
+      }
+    });
+  }
+
+  if (notesCleanupNoticeClose) {
+    notesCleanupNoticeClose.addEventListener("click", () => {
+      hideCleanupNotice();
+      pendingCleanupNotice = "";
+      if (notesCleanupToggle) {
+        notesCleanupToggle.focus();
+      }
+    });
+  }
+
+  if (listaSesiones && typeof ResizeObserver === "function") {
+    const noteResizeObserver = new ResizeObserver(() => {
+      scheduleNoteOverflowUpdate();
+    });
+    noteResizeObserver.observe(listaSesiones);
+  }
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", scheduleNoteOverflowUpdate);
+  }
+
+  if (
+    document.fonts &&
+    document.fonts.ready &&
+    typeof document.fonts.ready.then === "function"
+  ) {
+    document.fonts.ready.then(() => {
+      scheduleNoteOverflowUpdate();
+    });
+  }
+
   formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
     limpiarError();
@@ -1199,18 +1755,40 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    const rawNote = inputNota ? inputNota.value : "";
+    if (normalizeLineBreaks(rawNote).length > NOTE_MAX_LENGTH) {
+      mostrarError(NOTE_TOO_LONG_ERROR);
+      updateNoteCounter();
+      if (inputNota) {
+        inputNota.focus();
+      }
+      return;
+    }
+
+    const note = normalizeSessionNote(rawNote);
     const nuevaSesion = {
       date,
       topic,
       minutes,
+      ...(note !== null ? { note } : {}),
     };
 
     sesiones.push(nuevaSesion);
-    guardarSesiones(sesiones);
+    if (!guardarSesiones(sesiones)) {
+      sesiones.pop();
+      mostrarError("No se pudieron guardar los datos en este navegador.");
+      return;
+    }
+
     renderizarTodo(sesiones);
 
     formulario.reset();
     prepararFechaPorDefecto();
+    lastNoteCounterStatus = "normal";
+    if (notaAnuncioLimite) {
+      notaAnuncioLimite.textContent = "";
+    }
+    updateNoteCounter();
     inputTema.focus();
   });
 
@@ -1242,6 +1820,15 @@ if (typeof document !== "undefined") {
     getSystemPrefersDark()
   );
   applyTheme(initialTheme, false);
+  if (notesCleanupToggle) {
+    notesCleanupToggle.checked = cleanupState === "enabled";
+  }
+  if (pendingCleanupNotice) {
+    showCleanupNotice(pendingCleanupNotice);
+  } else {
+    hideCleanupNotice();
+  }
   prepararFechaPorDefecto();
   renderizarTodo(sesiones);
+  updateNoteCounter();
 }

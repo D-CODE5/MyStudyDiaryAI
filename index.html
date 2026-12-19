@@ -307,6 +307,28 @@
               />
             </div>
 
+            <div class="campo">
+              <label for="nota">Nota (opcional)</label>
+              <textarea
+                id="nota"
+                name="nota"
+                rows="3"
+                maxlength="280"
+                placeholder="Qué has repasado o qué te queda pendiente…"
+                aria-describedby="nota-meta mensaje-error"
+              ></textarea>
+              <div id="nota-meta" class="nota-meta">
+                <span id="nota-estado-visual" class="nota-estado" hidden></span>
+                <span id="nota-contador" class="nota-contador">0 / 280</span>
+              </div>
+              <span
+                id="nota-anuncio-limite"
+                class="sr-only"
+                role="status"
+                aria-live="polite"
+              ></span>
+            </div>
+
             <p id="mensaje-error" class="mensaje-error" role="alert" hidden></p>
 
             <button type="submit" class="boton">Guardar sesión</button>
@@ -314,7 +336,43 @@
         </section>
 
         <section class="panel-historial" aria-labelledby="titulo-sesiones">
-          <h2 id="titulo-sesiones" class="seccion-titulo">Historial de sesiones</h2>
+          <div class="historial-cabecera">
+            <h2 id="titulo-sesiones" class="seccion-titulo">Historial de sesiones</h2>
+            <label class="notes-cleanup-option" for="notes-cleanup-toggle">
+              <input type="checkbox" id="notes-cleanup-toggle" />
+              <span>Eliminar notas tras 30 días sin entrar</span>
+            </label>
+          </div>
+          <div
+            id="notes-cleanup-notice"
+            class="notes-cleanup-notice"
+            role="status"
+            aria-live="polite"
+            hidden
+          >
+            <span id="notes-cleanup-notice-text" class="notes-cleanup-notice-text"></span>
+            <button
+              type="button"
+              id="notes-cleanup-notice-close"
+              class="notes-cleanup-close"
+              aria-label="Cerrar aviso"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
           <p id="estado-vacio" class="estado-vacio">
             Todavía no hay sesiones registradas. Apunta la primera para empezar tu racha.
           </p>

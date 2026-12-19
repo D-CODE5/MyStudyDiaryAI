@@ -42,6 +42,12 @@
   --switch-icon-inactive: #e4f0ef;
   --switch-hover-bg: #0a3033;
   --switch-active-bg: #08272a;
+  --nota-aviso-texto: #8a4b00;
+  --nota-aviso-fondo: #fff7ed;
+  --nota-aviso-borde: #b45309;
+  --aviso-info-texto: #0f464a;
+  --aviso-info-fondo: #e4f0ef;
+  --aviso-info-borde: #155e63;
   --fuente-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI",
     system-ui, sans-serif;
   --fuente-texto: "Segoe UI Variable Text", "Segoe UI", system-ui,
@@ -95,6 +101,12 @@
   --switch-icon-inactive: #d9e6e6;
   --switch-hover-bg: #072224;
   --switch-active-bg: #051a1c;
+  --nota-aviso-texto: #fde68a;
+  --nota-aviso-fondo: #3a2a10;
+  --nota-aviso-borde: #f59e0b;
+  --aviso-info-texto: #d4f3f0;
+  --aviso-info-fondo: #16373b;
+  --aviso-info-borde: #4ca8a3;
 }
 
 [data-theme="dark"] .weekly-goal-input::placeholder {
@@ -137,6 +149,31 @@
   background-color: rgba(130, 226, 218, 0.24);
 }
 
+[data-theme="dark"] .campo textarea {
+  border-color: var(--borde);
+}
+
+[data-theme="dark"] .campo textarea::placeholder {
+  color: var(--placeholder);
+}
+
+[data-theme="dark"] .notes-cleanup-option input[type="checkbox"] {
+  accent-color: var(--aviso-info-borde);
+}
+
+[data-theme="dark"] .notes-cleanup-close:hover {
+  background-color: rgba(130, 226, 218, 0.16);
+}
+
+[data-theme="dark"] .notes-cleanup-close:active {
+  background-color: rgba(130, 226, 218, 0.26);
+}
+
+[data-theme="dark"] .sesion-nota-toggle:active {
+  color: var(--acento-texto);
+  background-color: rgba(130, 226, 218, 0.24);
+}
+
 *,
 *::before,
 *::after {
@@ -147,6 +184,19 @@
 
 [hidden] {
   display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 body {
@@ -865,6 +915,85 @@ body {
   box-shadow: 0 0 0 3px var(--foco-halo);
 }
 
+.campo textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 5.5rem;
+  padding: 0.6rem 0.75rem;
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--tinta);
+  background-color: var(--input-fondo);
+  border: 1px solid #728394;
+  border-radius: var(--radio-control);
+  resize: vertical;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.campo textarea::placeholder {
+  color: var(--tinta-suave);
+}
+
+.campo textarea:focus-visible {
+  outline: none;
+  border-color: var(--foco-borde);
+  box-shadow: 0 0 0 3px var(--foco-halo);
+}
+
+.nota-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.nota-estado {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  overflow-wrap: anywhere;
+}
+
+.nota-estado.is-warning {
+  color: var(--nota-aviso-texto);
+  background-color: var(--nota-aviso-fondo);
+  border-color: var(--nota-aviso-borde);
+}
+
+.nota-estado.is-limit,
+.nota-estado.is-overflow {
+  color: var(--error);
+  background-color: var(--error-fondo);
+  border-color: var(--weekly-goal-error-borde);
+}
+
+.nota-contador {
+  margin-left: auto;
+  font-size: 0.84rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--tinta-suave);
+}
+
+.nota-contador.is-warning {
+  color: var(--nota-aviso-texto);
+  font-weight: 600;
+}
+
+.nota-contador.is-limit,
+.nota-contador.is-overflow {
+  color: var(--error);
+  font-weight: 700;
+}
+
 .selector-fecha {
   position: relative;
   display: flex;
@@ -956,6 +1085,108 @@ body {
   min-width: 0;
 }
 
+.historial-cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.historial-cabecera .seccion-titulo {
+  margin-bottom: 0;
+}
+
+.notes-cleanup-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 40px;
+  padding: 0.25rem 0.1rem;
+  cursor: pointer;
+  font-size: 0.88rem;
+  line-height: 1.3;
+  color: var(--tinta-suave);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  transition: color 0.15s ease;
+}
+
+.notes-cleanup-option:hover {
+  color: var(--tinta);
+}
+
+.notes-cleanup-option:active {
+  color: var(--acento-texto);
+}
+
+.notes-cleanup-option input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--boton-fondo);
+  cursor: pointer;
+}
+
+.notes-cleanup-option input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--foco-borde);
+  outline-offset: 2px;
+}
+
+.notes-cleanup-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+  padding: 0.65rem 0.65rem 0.65rem 0.85rem;
+  background-color: var(--aviso-info-fondo);
+  color: var(--aviso-info-texto);
+  border-left: 3px solid var(--aviso-info-borde);
+  border-radius: 6px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.notes-cleanup-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.notes-cleanup-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--aviso-info-texto);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.notes-cleanup-close:hover {
+  background-color: rgba(21, 94, 99, 0.12);
+}
+
+.notes-cleanup-close:active {
+  background-color: rgba(21, 94, 99, 0.22);
+}
+
+.notes-cleanup-close:focus-visible {
+  outline: 2px solid var(--foco-borde);
+  outline-offset: 1px;
+}
+
 .estado-vacio {
   max-width: 44ch;
   padding: 1.25rem 0;
@@ -972,7 +1203,7 @@ body {
 .sesion-item {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 1rem;
   padding: 0.95rem 0.25rem;
   border-bottom: 1px solid var(--borde-sutil);
@@ -994,6 +1225,65 @@ body {
   margin-top: 0.1rem;
   font-size: 0.88rem;
   color: var(--tinta-suave);
+}
+
+.sesion-nota-bloque {
+  margin-top: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sesion-nota {
+  width: 100%;
+  max-width: 72ch;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--tinta-suave);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sesion-nota.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sesion-nota-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0.25rem 0.35rem;
+  margin-left: -0.35rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--acento-texto);
+  background-color: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sesion-nota-toggle:hover {
+  background-color: var(--primario-suave);
+}
+
+.sesion-nota-toggle:active {
+  color: var(--primario-oscuro);
+  background-color: rgba(21, 94, 99, 0.16);
+}
+
+.sesion-nota-toggle:focus-visible {
+  outline: 2px solid var(--foco-borde);
+  outline-offset: 2px;
 }
 
 .sesion-minutos {
@@ -1060,8 +1350,16 @@ html.theme-transition .panel-formulario,
 html.theme-transition .heatmap-cell,
 html.theme-transition .heatmap-swatch,
 html.theme-transition .campo input,
+html.theme-transition .campo textarea,
+html.theme-transition .nota-contador,
+html.theme-transition .nota-estado,
 html.theme-transition .boton,
 html.theme-transition .boton-calendario,
+html.theme-transition .notes-cleanup-option,
+html.theme-transition .notes-cleanup-notice,
+html.theme-transition .notes-cleanup-close,
+html.theme-transition .sesion-nota,
+html.theme-transition .sesion-nota-toggle,
 html.theme-transition .sesion-minutos,
 html.theme-transition .mensaje-error,
 html.theme-transition .weekly-goal-error,
@@ -1090,6 +1388,41 @@ html.theme-transition .theme-toggle-thumb {
 
   .heatmap-cell-today {
     outline: 2px solid Highlight;
+  }
+
+  .campo textarea {
+    border: 1px solid ButtonText;
+  }
+
+  .campo textarea:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .nota-estado.is-warning,
+  .nota-estado.is-limit,
+  .nota-estado.is-overflow {
+    border: 1px solid CanvasText;
+  }
+
+  .notes-cleanup-option input[type="checkbox"]:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .notes-cleanup-notice {
+    border: 1px solid CanvasText;
+    border-left-width: 3px;
+  }
+
+  .notes-cleanup-close:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .sesion-nota-toggle:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }
 
