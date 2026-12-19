@@ -1,53 +1,53 @@
-# MyStudyDiaryAI (Diario de Estudio)
+# MyStudyDiaryAI (Study Diary)
 
-> ✅ **Estado:** Día 2 completado — aplicación web estática funcional con mapa de constancia y pruebas unitarias.
+> ✅ **Status:** Day 2 completed — functional static web app with a study consistency heatmap and unit tests.
 
-Web estática diseñada para registrar sesiones de estudio, visualizar la racha actual, la mejor racha, los resúmenes de semana y mes, y un mapa de calor de las últimas 12 semanas para mantener la motivación.
+A static web app designed to log study sessions, track current and best streaks, view weekly and monthly summaries, and visualize the last 12 weeks in an activity heatmap to stay motivated.
 
-Este es mi primer proyecto práctico del **Curso de Desarrollo con IA**, construido bajo un enfoque de ingeniería de software asistida por IA (en lugar de *vibe coding*).
+This is my first hands-on project for the **AI Development Course**, built with an AI-assisted software engineering workflow (rather than *vibe coding*).
 
-## 🚀 Funcionalidades implementadas
+## 🚀 Implemented Features
 
-- **Registro de sesiones:** Formulario en español con fecha en hora local en formato español **`DD/MM/AAAA`** (por defecto hoy, editable manualmente o con botón de calendario para días pasados y sin fechas futuras), tema obligatorio y minutos mayores que `0`, con validación de errores en pantalla.
-- **Sistema de rachas:** Muestra al mismo tamaño la **racha actual** (`🔥`) y la **mejor racha** (`🏆`). Un día cuenta si tiene al menos una sesión, la racha actual sigue viva si hoy aún no has estudiado pero ayer sí, varias sesiones el mismo día cuentan como un único día y las fechas futuras no suman.
-- **Resúmenes de semana y mes:** Indicadores en hora local del **total de minutos estudiados esta semana** (`⏱️`, de lunes a domingo) y los **días estudiados este mes** (`📅`), excluyendo fechas futuras.
-- **Mapa de calor (últimas 12 semanas):** Cuadrícula de `12 × 7` (`84` días, lunes a domingo) con 5 niveles fijos de intensidad según los minutos diarios (`0`, `<30`, `30–59`, `60–119`, `120+ min`), días futuros diferenciados con borde discontinuo, día actual destacado, leyenda en español y detalle accesible al señalar, enfocar o tocar cada casilla.
-- **Historial:** Lista de sesiones ordenadas de la más reciente a la más antigua (y dentro del mismo día, la registrada más tarde primero).
-- **Persistencia local:** Los datos se guardan en `localStorage` (`diario-estudio-sesiones`) sin necesidad de servidor ni base de datos, manteniendo compatibilidad con sesiones previas.
+- **Session logging:** Spanish-language form with local-time date input in **`DD/MM/YYYY`** format (defaults to today, editable manually or via calendar picker for past days, future dates disallowed), required topic, and positive study minutes with inline validation.
+- **Streak tracking:** Displays both **current streak** (`🔥`) and **best streak** (`🏆`) at equal size. A day counts if it has at least one session, the current streak stays alive if you studied yesterday and haven't logged today yet, multiple sessions on the same day count as one day, and future dates are excluded.
+- **Weekly and monthly summaries:** Local-time counters for **total minutes studied this week** (`⏱️`, Monday to Sunday) and **days studied this month** (`📅`), excluding future dates.
+- **Activity heatmap (last 12 weeks):** `12 × 7` grid (`84` days, Monday to Sunday) with 5 fixed daily intensity levels (`0`, `<30`, `30–59`, `60–119`, `120+ min`), visually distinct future days with a dashed border, highlighted current day, legend, and accessible day details on hover, focus, or tap.
+- **Session history:** Sessions ordered from most recent to oldest (within the same day, the latest added appears first).
+- **Local persistence:** Saved in `localStorage` (`diario-estudio-sesiones`) with no server or database required, preserving backwards compatibility with earlier saved sessions.
 
-## 🛠️ Tecnologías utilizadas
+## 🛠️ Tech Stack
 
-- **HTML5, CSS3 y JavaScript puro (Vanilla):** Sin frameworks, librerías externas ni paso de compilación (*build*).
-- **Diseño responsive:** Estética de cuaderno de estudio en verde petróleo adaptada desde móvil (`320 px` / `375 px`) hasta escritorio en dos columnas.
-- **Ejecución directa (`file://`):** Sin módulos ES ni peticiones a archivos locales, pensada para funcionar abriendo `index.html` directamente en el navegador.
-- **Pruebas automatizadas:** Tests unitarios de la lógica pura con el runner nativo de Node (`node --test`), sin dependencias externas.
+- **Vanilla HTML5, CSS3, and JavaScript:** Zero frameworks, external libraries, or build steps.
+- **Responsive design:** Petrol-teal study notebook aesthetic adapted from mobile (`320 px` / `375 px`) to a two-column desktop layout.
+- **Direct execution (`file://`):** No ES modules or local file `fetch` calls — opens directly by double-clicking `index.html`.
+- **Automated tests:** Pure-logic unit tests using Node's built-in test runner (`node --test`) with zero external dependencies.
 
-## 📂 Estructura del proyecto
+## 📂 Project Structure
 
 ```text
 MyStudyDiaryAI/
-├── .gitignore                # Exclusiones compartidas del repositorio (.env y .env.*)
-├── README.md                 # Documentación del proyecto
-├── index.html                # Estructura de la web
-├── styles.css                # Estilos y diseño responsive
-├── app.js                    # Lógica de fechas locales, rachas, mapa de calor y persistencia
+├── .gitignore                # Shared repository exclusions (.env and .env.*)
+├── README.md                 # Project documentation
+├── index.html                # Web structure
+├── styles.css                # Styling and responsive layout
+├── app.js                    # Local dates, streaks, heatmap logic, and localStorage persistence
 └── tests/
-    └── heatmap.test.js       # Pruebas unitarias con node --test
+    └── heatmap.test.js       # Unit tests with node --test
 ```
 
-## 💻 Cómo usarlo
+## 💻 How to Use
 
-No requiere servidor ni instalación:
+No server or installation required:
 
-1. Clona este repositorio (o descarga sus archivos):
+1. Clone this repository (or download its files):
    ```bash
    git clone https://github.com/D-CODE5/MyStudyDiaryAI.git
    ```
-2. Haz doble clic en `index.html` para abrirlo directamente en tu navegador.
+2. Double-click `index.html` to open it directly in your browser.
 
-### Ejecutar las pruebas (opcional)
+### Run Tests (Optional)
 
-Con Node.js instalado, ejecuta en la raíz del proyecto:
+With Node.js installed, run from the project root:
 
 ```bash
 node --test
