@@ -33,17 +33,67 @@
         </div>
 
         <div class="resumenes-fila">
-          <p class="resumen-dato">
-            <span aria-hidden="true">⏱️</span>
-            <span class="resumen-etiqueta">Esta semana</span>
-            <strong id="minutos-semana" class="resumen-valor">0 min</strong>
-          </p>
+          <div class="resumenes-principales">
+            <div class="resumen-semana-grupo">
+              <p class="resumen-dato">
+                <span aria-hidden="true">⏱️</span>
+                <span class="resumen-etiqueta">Esta semana</span>
+                <strong id="minutos-semana" class="resumen-valor">0 min</strong>
+              </p>
+              <button
+                type="button"
+                id="weekly-goal-trigger"
+                class="weekly-goal-trigger"
+                aria-label="Fijar objetivo semanal"
+              >Fijar objetivo</button>
+            </div>
 
-          <p class="resumen-dato">
-            <span aria-hidden="true">📅</span>
-            <span class="resumen-etiqueta">Este mes</span>
-            <strong id="dias-mes" class="resumen-valor">0 días</strong>
-          </p>
+            <p class="resumen-dato">
+              <span aria-hidden="true">📅</span>
+              <span class="resumen-etiqueta">Este mes</span>
+              <strong id="dias-mes" class="resumen-valor">0 días</strong>
+            </p>
+          </div>
+
+          <div id="weekly-goal-progress" class="weekly-goal-progress" hidden>
+            <div
+              id="weekly-goal-bar"
+              class="weekly-goal-bar"
+              role="progressbar"
+              aria-label="Progreso del objetivo semanal"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              aria-valuetext=""
+            >
+              <div id="weekly-goal-bar-fill" class="weekly-goal-bar-fill"></div>
+            </div>
+            <div class="weekly-goal-meta">
+              <span id="weekly-goal-percent" class="weekly-goal-percent">0 %</span>
+              <span id="weekly-goal-status" class="weekly-goal-status"></span>
+            </div>
+          </div>
+
+          <form id="weekly-goal-form" class="weekly-goal-form" novalidate hidden>
+            <label for="weekly-goal-input" class="weekly-goal-label">Objetivo semanal (minutos)</label>
+            <div class="weekly-goal-controls">
+              <input
+                type="text"
+                id="weekly-goal-input"
+                class="weekly-goal-input"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder="Ej. 180"
+                aria-describedby="weekly-goal-error"
+              />
+              <div class="weekly-goal-actions">
+                <button type="submit" id="weekly-goal-save">Guardar</button>
+                <button type="button" id="weekly-goal-cancel">Cancelar</button>
+                <button type="button" id="weekly-goal-remove" hidden>Quitar</button>
+              </div>
+            </div>
+            <p id="weekly-goal-error" class="weekly-goal-error" role="alert" hidden></p>
+          </form>
         </div>
       </header>
 

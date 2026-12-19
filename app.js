@@ -1,6 +1,13 @@
 const CLAVE_STORAGE = "diario-estudio-sesiones";
 const HEATMAP_WEEKS = 12;
 const HEATMAP_DEFAULT_DETAIL = "Señala o toca un día para ver su detalle";
+const WEEKLY_GOAL_STORAGE_KEY = "diario-estudio-objetivo-semanal";
+const WEEKLY_GOAL_MIN_MINUTES = 1;
+const WEEKLY_GOAL_MAX_MINUTES = 10080;
+const WEEKLY_GOAL_INVALID_ERROR =
+  "El objetivo debe ser un número entero entre 1 y 10080 minutos.";
+const WEEKLY_GOAL_STORAGE_ERROR =
+  "No se pudo guardar el cambio del objetivo semanal en este navegador.";
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -79,6 +86,9 @@ function normalizarSesion(sesion) {
   const date = typeof sesion.date === "string" ? sesion.date : sesion.fecha;
   const topic = typeof sesion.topic === "string" ? sesion.topic : sesion.tema;
   const rawMinutes = sesion.minutes ?? sesion.minutos;
+  if (typeof rawMinutes !== "number" && typeof rawMinutes !== "string") {
+    return null;
+  }
   const minutes = Number(rawMinutes);
 
   if (!date || typeof topic !== "string" || !topic.trim() || !Number.isFinite(minutes) || minutes <= 0) {
@@ -296,18 +306,7 @@ function calcularMejorRacha(sesiones, fechaHoy = obtenerFechaLocal()) {
  * Usa la fecha local y excluye fechas futuras.
  */
 function calcularMinutosSemana(sesiones, fechaHoy = obtenerFechaLocal()) {
-  const inicio = crearFechaLocal(fechaHoy);
-  const diaSemana = inicio.getDay();
-  const diasDesdeLunes = diaSemana === 0 ? 6 : diaSemana - 1;
-  inicio.setDate(inicio.getDate() - diasDesdeLunes);
-  const inicioSemana = obtenerFechaLocal(inicio);
-
-  return sesiones.reduce((total, sesion) => {
-    if (sesion.date >= inicioSemana && sesion.date <= fechaHoy) {
-      return total + sesion.minutes;
-    }
-    return total;
-  }, 0);
+  return calculateWeeklyMinutes(sesiones, fechaHoy);
 }
 
 /**
@@ -341,6 +340,213 @@ function ordenarSesiones(sesiones) {
     .map((entrada) => entrada.sesion);
 }
 
+/**
+ * Validates and normalizes user text input for the weekly goal (integer minutes in 1..10080).
+ */
+function parseWeeklyGoalInput(rawInput) {
+  if (typeof rawInput !== "string") {
+    return null;
+  }
+
+  const trimmed = rawInput.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+
+  const normalizedDigits = trimmed.replace(/^0+/, "");
+  if (!normalizedDigits || normalizedDigits.length > 5) {
+    return null;
+  }
+
+  const value = Number(normalizedDigits);
+  if (
+    !Number.isInteger(value) ||
+    value < WEEKLY_GOAL_MIN_MINUTES ||
+    value > WEEKLY_GOAL_MAX_MINUTES
+  ) {
+    return null;
+  }
+
+  return value;
+}
+
+/**
+ * Normalizes a previously stored weekly goal value, returning null if corrupt or out of range.
+ */
+function normalizeStoredWeeklyGoal(storedValue) {
+  if (typeof storedValue === "number") {
+    return Number.isInteger(storedValue) &&
+      storedValue >= WEEKLY_GOAL_MIN_MINUTES &&
+      storedValue <= WEEKLY_GOAL_MAX_MINUTES
+      ? storedValue
+      : null;
+  }
+
+  if (typeof storedValue === "string") {
+    return parseWeeklyGoalInput(storedValue);
+  }
+
+  return null;
+}
+
+/**
+ * Returns the local "YYYY-MM-DD" date of the Monday starting the week containing today.
+ */
+function getWeekStartDate(today) {
+  const cursor = crearFechaLocal(today);
+  const weekday = cursor.getDay();
+  const daysSinceMonday = weekday === 0 ? 6 : weekday - 1;
+  cursor.setDate(cursor.getDate() - daysSinceMonday);
+  return obtenerFechaLocal(cursor);
+}
+
+/**
+ * Converts a non-negative duration in minutes into exact integer hundredths
+ * using half-up rounding free of binary floating-point drift.
+ */
+function toHundredths(minutes) {
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    return 0;
+  }
+
+  const normalized = Number(minutes.toPrecision(12));
+  const scaled = normalized * 100;
+  return Math.floor(scaled + 0.5 + Number.EPSILON * Math.max(1, scaled) * 16);
+}
+
+/**
+ * Sums valid session minutes between the local Monday of today's week and today (inclusive),
+ * rounded half-up to exact hundredths of a minute.
+ */
+function calculateWeeklyMinutes(sessions, today) {
+  if (!Array.isArray(sessions) || !isValidIsoDate(today)) {
+    return 0;
+  }
+
+  const weekStart = getWeekStartDate(today);
+  let rawSum = 0;
+
+  for (const rawSession of sessions) {
+    const normalized = normalizarSesion(rawSession);
+    if (!normalized) {
+      continue;
+    }
+
+    if (!isValidIsoDate(normalized.date) || normalized.date < weekStart || normalized.date > today) {
+      continue;
+    }
+
+    rawSum += normalized.minutes;
+  }
+
+  return toHundredths(rawSum) / 100;
+}
+
+/**
+ * Formats a non-negative duration using Spanish comma decimals, up to 2 decimals,
+ * without trailing zeros or thousands separators.
+ */
+function formatSpanishNumber(minutes) {
+  const hundredths = toHundredths(minutes);
+  const whole = Math.floor(hundredths / 100);
+  const frac = hundredths % 100;
+
+  if (frac === 0) {
+    return String(whole);
+  }
+  if (frac % 10 === 0) {
+    return `${whole},${frac / 10}`;
+  }
+  return `${whole},${String(frac).padStart(2, "0")}`;
+}
+
+/**
+ * Formats a duration in minutes using Spanish decimal formatting followed by " min".
+ */
+function formatMinutesSpanish(minutes) {
+  return `${formatSpanishNumber(minutes)} min`;
+}
+
+/**
+ * Calculates weekly goal progress, exact integer percentage, clamped bar fill (0..100),
+ * remaining/extra minutes in integer hundredths, and Spanish UI/ARIA texts.
+ */
+function calculateWeeklyGoalProgress(sessions, rawGoal, today) {
+  const goalMinutes = normalizeStoredWeeklyGoal(rawGoal);
+  const studiedMinutes = calculateWeeklyMinutes(sessions, today);
+  const studiedHundredths = toHundredths(studiedMinutes);
+
+  if (goalMinutes === null) {
+    return {
+      hasGoal: false,
+      goalMinutes: null,
+      studiedMinutes,
+      status: "none",
+      percent: null,
+      barFillPercent: 0,
+      remainingMinutes: null,
+      extraMinutes: null,
+      summaryText: formatMinutesSpanish(studiedMinutes),
+      percentText: "",
+      statusText: "",
+      ariaValueNow: 0,
+      ariaValueText: "",
+    };
+  }
+
+  const goalHundredths = goalMinutes * 100;
+  const remainingHundredths = Math.max(0, goalHundredths - studiedHundredths);
+  const extraHundredths = Math.max(0, studiedHundredths - goalHundredths);
+  const remainingMinutes = remainingHundredths / 100;
+  const extraMinutes = extraHundredths / 100;
+
+  let status = "pending";
+  if (studiedHundredths === goalHundredths) {
+    status = "achieved";
+  } else if (studiedHundredths > goalHundredths) {
+    status = "exceeded";
+  }
+
+  const percent = Math.floor(studiedHundredths / goalMinutes);
+  const barFillPercent = Math.min(100, studiedHundredths / goalMinutes);
+  const summaryText = `${formatSpanishNumber(studiedMinutes)} / ${goalMinutes} min`;
+  const percentText = `${percent} %`;
+
+  let statusText;
+  if (status === "pending") {
+    statusText =
+      remainingHundredths === 100
+        ? "Falta 1 min"
+        : `Faltan ${formatSpanishNumber(remainingMinutes)} min`;
+  } else if (status === "achieved") {
+    statusText = "¡Objetivo cumplido!";
+  } else {
+    statusText = `¡Objetivo cumplido! (+${formatSpanishNumber(extraMinutes)} min)`;
+  }
+
+  const ariaValueNow =
+    status === "pending"
+      ? Math.min(99.99, Math.floor((studiedHundredths * 100) / goalMinutes) / 100)
+      : 100;
+  const ariaValueText = `${formatSpanishNumber(studiedMinutes)} de ${goalMinutes} min, ${percentText}, ${statusText}`;
+
+  return {
+    hasGoal: true,
+    goalMinutes,
+    studiedMinutes,
+    status,
+    percent,
+    barFillPercent,
+    remainingMinutes,
+    extraMinutes,
+    summaryText,
+    percentText,
+    statusText,
+    ariaValueNow,
+    ariaValueText,
+  };
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -362,6 +568,14 @@ if (typeof module !== "undefined" && module.exports) {
     calcularMinutosSemana,
     calcularDiasMes,
     ordenarSesiones,
+    parseWeeklyGoalInput,
+    normalizeStoredWeeklyGoal,
+    getWeekStartDate,
+    toHundredths,
+    calculateWeeklyMinutes,
+    formatSpanishNumber,
+    formatMinutesSpanish,
+    calculateWeeklyGoalProgress,
   };
 }
 
@@ -372,6 +586,17 @@ if (typeof document !== "undefined") {
   const elementoMejorRachaNumero = document.getElementById("mejor-racha-numero");
   const elementoMejorRachaTexto = document.getElementById("mejor-racha-texto");
   const elementoMinutosSemana = document.getElementById("minutos-semana");
+  const weeklyGoalTrigger = document.getElementById("weekly-goal-trigger");
+  const weeklyGoalProgress = document.getElementById("weekly-goal-progress");
+  const weeklyGoalBar = document.getElementById("weekly-goal-bar");
+  const weeklyGoalBarFill = document.getElementById("weekly-goal-bar-fill");
+  const weeklyGoalPercent = document.getElementById("weekly-goal-percent");
+  const weeklyGoalStatus = document.getElementById("weekly-goal-status");
+  const weeklyGoalForm = document.getElementById("weekly-goal-form");
+  const weeklyGoalInput = document.getElementById("weekly-goal-input");
+  const weeklyGoalCancel = document.getElementById("weekly-goal-cancel");
+  const weeklyGoalRemove = document.getElementById("weekly-goal-remove");
+  const weeklyGoalError = document.getElementById("weekly-goal-error");
   const elementoDiasMes = document.getElementById("dias-mes");
   const heatmapScroll = document.getElementById("heatmap-scroll");
   const heatmapMonths = document.getElementById("heatmap-months");
@@ -414,6 +639,37 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function loadWeeklyGoal() {
+    try {
+      return normalizeStoredWeeklyGoal(localStorage.getItem(WEEKLY_GOAL_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  }
+
+  function saveWeeklyGoal(goalMinutes) {
+    const normalizedGoal = normalizeStoredWeeklyGoal(goalMinutes);
+    if (normalizedGoal === null) {
+      return false;
+    }
+
+    try {
+      localStorage.setItem(WEEKLY_GOAL_STORAGE_KEY, String(normalizedGoal));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function removeWeeklyGoal() {
+    try {
+      localStorage.removeItem(WEEKLY_GOAL_STORAGE_KEY);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function mostrarError(texto) {
     mensajeError.textContent = texto;
     mensajeError.hidden = false;
@@ -439,9 +695,58 @@ if (typeof document !== "undefined") {
     elementoMejorRachaTexto.textContent = formatearUnidadDias(mejorRacha);
   }
 
-  function renderizarMinutosSemana(sesiones) {
-    const totalMinutos = calcularMinutosSemana(sesiones);
-    elementoMinutosSemana.textContent = `${totalMinutos} min`;
+  function showWeeklyGoalError(message, markInvalid = false) {
+    if (!weeklyGoalError.hidden && weeklyGoalError.textContent === message) {
+      weeklyGoalError.textContent = "";
+      void weeklyGoalError.offsetWidth;
+    }
+    weeklyGoalError.textContent = message;
+    weeklyGoalError.hidden = false;
+    if (markInvalid) {
+      weeklyGoalInput.setAttribute("aria-invalid", "true");
+    } else {
+      weeklyGoalInput.removeAttribute("aria-invalid");
+    }
+  }
+
+  function clearWeeklyGoalError() {
+    weeklyGoalError.textContent = "";
+    weeklyGoalError.hidden = true;
+    weeklyGoalInput.removeAttribute("aria-invalid");
+  }
+
+  function renderWeeklyGoal(sessions, today = obtenerFechaLocal()) {
+    const progress = calculateWeeklyGoalProgress(sessions, weeklyGoal, today);
+
+    elementoMinutosSemana.textContent = progress.summaryText;
+
+    weeklyGoalTrigger.hidden = isGoalEditorOpen;
+    weeklyGoalTrigger.textContent = progress.hasGoal ? "Editar" : "Fijar objetivo";
+    weeklyGoalTrigger.setAttribute(
+      "aria-label",
+      progress.hasGoal ? "Editar objetivo semanal" : "Fijar objetivo semanal"
+    );
+
+    weeklyGoalProgress.hidden = !progress.hasGoal;
+    const isAchieved = progress.status === "achieved" || progress.status === "exceeded";
+    weeklyGoalProgress.classList.toggle("is-achieved", progress.hasGoal && isAchieved);
+
+    if (progress.hasGoal) {
+      weeklyGoalBarFill.style.width = `${progress.barFillPercent}%`;
+      weeklyGoalBar.setAttribute("aria-valuenow", String(progress.ariaValueNow));
+      weeklyGoalBar.setAttribute("aria-valuetext", progress.ariaValueText);
+      weeklyGoalPercent.textContent = progress.percentText;
+      weeklyGoalStatus.textContent = progress.statusText;
+    } else {
+      weeklyGoalBarFill.style.width = "0%";
+      weeklyGoalBar.setAttribute("aria-valuenow", "0");
+      weeklyGoalBar.setAttribute("aria-valuetext", "");
+      weeklyGoalPercent.textContent = "";
+      weeklyGoalStatus.textContent = "";
+    }
+
+    weeklyGoalForm.hidden = !isGoalEditorOpen;
+    weeklyGoalRemove.hidden = !progress.hasGoal;
   }
 
   function renderizarDiasMes(sesiones) {
@@ -532,8 +837,9 @@ if (typeof document !== "undefined") {
   }
 
   function renderizarTodo(sesiones) {
+    const hoy = obtenerFechaLocal();
     renderizarRacha(sesiones);
-    renderizarMinutosSemana(sesiones);
+    renderWeeklyGoal(sesiones, hoy);
     renderizarDiasMes(sesiones);
     renderHeatmap(sesiones);
     renderizarSesiones(sesiones);
@@ -555,6 +861,77 @@ if (typeof document !== "undefined") {
   }
 
   let sesiones = cargarSesiones();
+  let weeklyGoal = loadWeeklyGoal();
+  let isGoalEditorOpen = false;
+
+  function openWeeklyGoalEditor() {
+    isGoalEditorOpen = true;
+    clearWeeklyGoalError();
+    weeklyGoalInput.value = weeklyGoal === null ? "" : String(weeklyGoal);
+    renderWeeklyGoal(sesiones);
+    weeklyGoalInput.focus();
+  }
+
+  function cancelWeeklyGoalEditor() {
+    isGoalEditorOpen = false;
+    clearWeeklyGoalError();
+    weeklyGoalInput.value = weeklyGoal === null ? "" : String(weeklyGoal);
+    renderWeeklyGoal(sesiones);
+    weeklyGoalTrigger.focus();
+  }
+
+  weeklyGoalTrigger.addEventListener("click", openWeeklyGoalEditor);
+
+  weeklyGoalForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+
+    const parsedGoal = parseWeeklyGoalInput(weeklyGoalInput.value);
+    if (parsedGoal === null) {
+      showWeeklyGoalError(WEEKLY_GOAL_INVALID_ERROR, true);
+      weeklyGoalInput.focus();
+      return;
+    }
+
+    if (!saveWeeklyGoal(parsedGoal)) {
+      showWeeklyGoalError(WEEKLY_GOAL_STORAGE_ERROR, false);
+      weeklyGoalInput.focus();
+      return;
+    }
+
+    weeklyGoal = parsedGoal;
+    isGoalEditorOpen = false;
+    clearWeeklyGoalError();
+    renderWeeklyGoal(sesiones);
+    weeklyGoalTrigger.focus();
+  });
+
+  weeklyGoalInput.addEventListener("input", () => {
+    clearWeeklyGoalError();
+  });
+
+  weeklyGoalCancel.addEventListener("click", cancelWeeklyGoalEditor);
+
+  weeklyGoalForm.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isGoalEditorOpen) {
+      event.preventDefault();
+      cancelWeeklyGoalEditor();
+    }
+  });
+
+  weeklyGoalRemove.addEventListener("click", () => {
+    if (!removeWeeklyGoal()) {
+      showWeeklyGoalError(WEEKLY_GOAL_STORAGE_ERROR, false);
+      weeklyGoalInput.focus();
+      return;
+    }
+
+    weeklyGoal = null;
+    isGoalEditorOpen = false;
+    clearWeeklyGoalError();
+    weeklyGoalInput.value = "";
+    renderWeeklyGoal(sesiones);
+    weeklyGoalTrigger.focus();
+  });
 
   heatmapGrid.addEventListener("pointerover", (event) => {
     showCellDetail(event.target);

@@ -26,6 +26,10 @@
   padding: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   font-family: var(--fuente-texto);
   background-color: var(--lienzo);
@@ -114,17 +118,37 @@ body {
   padding: 0.9rem 1.35rem;
   background-color: var(--primario-oscuro);
   display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.resumenes-principales {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem 1.75rem;
+  justify-content: space-between;
+  gap: 0.6rem 1.5rem;
+  min-width: 0;
+}
+
+.resumen-semana-grupo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  min-width: 0;
 }
 
 .resumen-dato {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.2rem 0.4rem;
+  min-width: 0;
+  max-width: 100%;
   font-size: 0.95rem;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.9);
   font-variant-numeric: tabular-nums;
 }
 
@@ -135,6 +159,233 @@ body {
 .resumen-valor {
   font-weight: 700;
   color: #ffffff;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weekly-goal-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0.3rem 0.7rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: var(--radio-control);
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.weekly-goal-trigger:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.weekly-goal-trigger:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.weekly-goal-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.weekly-goal-bar {
+  width: 100%;
+  max-width: 100%;
+  height: 10px;
+  background-color: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+  overflow: hidden;
+}
+
+.weekly-goal-bar-fill {
+  width: 0%;
+  max-width: 100%;
+  height: 100%;
+  background-color: #7ce0d6;
+  border-radius: 999px;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.weekly-goal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  min-width: 0;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-goal-percent {
+  font-weight: 700;
+  color: #ffffff;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.weekly-goal-status {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.9);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.weekly-goal-progress.is-achieved .weekly-goal-bar-fill {
+  background-color: #f5c451;
+}
+
+.weekly-goal-progress.is-achieved .weekly-goal-percent {
+  color: #f5c451;
+}
+
+.weekly-goal-progress.is-achieved .weekly-goal-status {
+  color: var(--tinta);
+  background-color: #f5c451;
+  font-weight: 700;
+  line-height: 1.35;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
+}
+
+.weekly-goal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  min-width: 0;
+}
+
+.weekly-goal-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.weekly-goal-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.6rem;
+  min-width: 0;
+}
+
+.weekly-goal-input {
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 0.45rem 0.65rem;
+  font: inherit;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--tinta);
+  background-color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: var(--radio-control);
+}
+
+.weekly-goal-input::placeholder {
+  color: var(--tinta-suave);
+}
+
+.weekly-goal-input[aria-invalid="true"] {
+  border-color: #fca5a5;
+  box-shadow: 0 0 0 2px rgba(252, 165, 165, 0.45);
+}
+
+.weekly-goal-input:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.weekly-goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.weekly-goal-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.25;
+  border-radius: var(--radio-control);
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.weekly-goal-actions button:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+#weekly-goal-save {
+  color: var(--primario-oscuro);
+  background-color: #ffffff;
+  border: 1px solid #ffffff;
+}
+
+#weekly-goal-save:hover {
+  background-color: var(--primario-suave);
+  border-color: var(--primario-suave);
+}
+
+#weekly-goal-cancel {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+#weekly-goal-cancel:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.75);
+}
+
+#weekly-goal-remove {
+  color: #fee2e2;
+  background-color: transparent;
+  border: 1px solid #fca5a5;
+}
+
+#weekly-goal-remove:hover {
+  background-color: rgba(254, 226, 226, 0.14);
+}
+
+.weekly-goal-error {
+  font-size: 0.86rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--error);
+  background-color: var(--error-fondo);
+  border-left: 3px solid var(--error);
+  border-radius: 4px;
+  padding: 0.5rem 0.7rem;
+  overflow-wrap: anywhere;
 }
 
 /* Mapa de calor: últimas 12 semanas */
@@ -562,6 +813,10 @@ body {
   .resumenes-fila {
     margin: 0 -2rem;
     padding: 0.95rem 2rem;
+  }
+
+  .weekly-goal-input {
+    flex: 0 1 11rem;
   }
 }
 
