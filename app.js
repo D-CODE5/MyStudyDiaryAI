@@ -25,6 +25,28 @@ const NOTE_TOO_LONG_ERROR =
   "Acorta la nota a 280 caracteres o menos para poder guardarla.";
 const NOTE_COUNTER_WARN_LABEL = "Cerca del límite";
 const NOTE_COUNTER_LIMIT_LABEL = "Límite alcanzado";
+const SESSION_MIN_YEAR = 1900;
+const SESSION_MIN_ISO_DATE = "1900-01-01";
+const SESSION_MIN_MINUTES = 0.01;
+const SESSION_DATE_EMPTY_ERROR = "Introduce una fecha.";
+const SESSION_DATE_INVALID_ERROR =
+  "Usa el formato DD/MM/AAAA con una fecha válida.";
+const SESSION_DATE_MIN_YEAR_ERROR =
+  "Introduce una fecha válida a partir del año 1900.";
+const SESSION_DATE_FUTURE_ERROR = "La fecha no puede ser futura.";
+const SESSION_TOPIC_EMPTY_ERROR = "Escribe el tema que has estudiado.";
+const SESSION_MINUTES_INVALID_ERROR =
+  "Introduce un número de minutos de al menos 0.01 (usa punto para decimales).";
+const SESSION_SAVE_ERROR =
+  "No se pudieron guardar los cambios. Libera espacio o revisa los permisos del navegador e inténtalo de nuevo.";
+const SESSION_DELETE_ERROR =
+  "No se pudo eliminar la sesión. Libera espacio o revisa los permisos del navegador e inténtalo de nuevo.";
+const SESSION_MISSING_ERROR =
+  "Esta sesión ya no está disponible. Recarga la página si el problema continúa.";
+const SESSION_STORAGE_DEGRADED_NOTICE =
+  "No se pudieron leer las sesiones guardadas. La edición y el borrado están desactivados para proteger tus datos.";
+const SESSION_UNSAVED_NOTICE = "Tienes cambios sin guardar en esta sesión.";
+const SESSION_DELETE_CONFIRM_TEXT = "¿Eliminar esta sesión?";
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -815,6 +837,389 @@ function buildSessionNoteKey(session, occurrence) {
   return `${session.date}|${session.topic}|${session.minutes}|${session.note || ""}|${occurrence}`;
 }
 
+/**
+ * Parses an editable Spanish date string ("DD/MM/AAAA" or "D/M/AAAA") strictly in local time.
+ * Uses setFullYear explicitly so years 0..99 are never coerced into 1900..1999.
+ */
+function parseEditableSpanishDate(dateText) {
+  if (typeof dateText !== "string") {
+    return { status: "invalid", iso: null };
+  }
+
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(dateText.trim());
+  if (!match) {
+    return { status: "invalid", iso: null };
+  }
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const localDate = new Date(0);
+  localDate.setFullYear(year, month - 1, day);
+  localDate.setHours(12, 0, 0, 0);
+
+  if (
+    localDate.getFullYear() !== year ||
+    localDate.getMonth() !== month - 1 ||
+    localDate.getDate() !== day
+  ) {
+    return { status: "invalid", iso: null };
+  }
+
+  if (year < SESSION_MIN_YEAR) {
+    return { status: "before_min", iso: null };
+  }
+
+  const iso = obtenerFechaLocal(localDate);
+  if (!isValidIsoDate(iso)) {
+    return { status: "invalid", iso: null };
+  }
+
+  return { status: "ok", iso };
+}
+
+/**
+ * Parses a strict positive decimal minutes string using "." as separator and minimum 0.01.
+ */
+function parseStrictDecimalMinutes(minutesText) {
+  if (typeof minutesText !== "string") {
+    return null;
+  }
+
+  const trimmed = minutesText.trim();
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return null;
+  }
+
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < SESSION_MIN_MINUTES) {
+    return null;
+  }
+
+  return value;
+}
+
+/**
+ * Validates session draft fields in fixed order (date -> topic -> minutes -> note)
+ * and returns a canonical session object without the note property when empty.
+ */
+function validateSessionInput(rawInput, today) {
+  const input = rawInput && typeof rawInput === "object" ? rawInput : {};
+  const dateRaw = typeof input.dateText === "string" ? input.dateText.trim() : "";
+  const topicRaw = typeof input.topic === "string" ? input.topic.trim() : "";
+  const minutesRaw = input.minutesText;
+  const noteRaw = typeof input.noteText === "string" ? input.noteText : "";
+
+  if (!dateRaw) {
+    return {
+      ok: false,
+      field: "date",
+      error: SESSION_DATE_EMPTY_ERROR,
+      session: null,
+    };
+  }
+
+  const parsedDate = parseEditableSpanishDate(dateRaw);
+  if (parsedDate.status === "invalid") {
+    return {
+      ok: false,
+      field: "date",
+      error: SESSION_DATE_INVALID_ERROR,
+      session: null,
+    };
+  }
+
+  if (parsedDate.status === "before_min") {
+    return {
+      ok: false,
+      field: "date",
+      error: SESSION_DATE_MIN_YEAR_ERROR,
+      session: null,
+    };
+  }
+
+  if (parsedDate.iso > today) {
+    return {
+      ok: false,
+      field: "date",
+      error: SESSION_DATE_FUTURE_ERROR,
+      session: null,
+    };
+  }
+
+  if (!topicRaw) {
+    return {
+      ok: false,
+      field: "topic",
+      error: SESSION_TOPIC_EMPTY_ERROR,
+      session: null,
+    };
+  }
+
+  const minutes = parseStrictDecimalMinutes(minutesRaw);
+  if (minutes === null) {
+    return {
+      ok: false,
+      field: "minutes",
+      error: SESSION_MINUTES_INVALID_ERROR,
+      session: null,
+    };
+  }
+
+  if (normalizeLineBreaks(noteRaw).length > NOTE_MAX_LENGTH) {
+    return {
+      ok: false,
+      field: "note",
+      error: NOTE_TOO_LONG_ERROR,
+      session: null,
+    };
+  }
+
+  const note = normalizeSessionNote(noteRaw);
+  const session =
+    note !== null
+      ? { date: parsedDate.iso, topic: topicRaw, minutes, note }
+      : { date: parsedDate.iso, topic: topicRaw, minutes };
+
+  return { ok: true, field: null, error: "", session };
+}
+
+/**
+ * Returns true if any normalized draft field differs from the original session
+ * or if any field in the draft is currently invalid.
+ */
+function hasUnsavedSessionChanges(originalSession, draft) {
+  if (
+    !originalSession ||
+    typeof originalSession !== "object" ||
+    !draft ||
+    typeof draft !== "object"
+  ) {
+    return true;
+  }
+
+  const parsedDate = parseEditableSpanishDate(draft.dateText);
+  if (parsedDate.status !== "ok" || parsedDate.iso !== originalSession.date) {
+    return true;
+  }
+
+  const originalTopic =
+    typeof originalSession.topic === "string" ? originalSession.topic.trim() : "";
+  const draftTopic = typeof draft.topic === "string" ? draft.topic.trim() : null;
+  if (draftTopic === null || draftTopic === "" || draftTopic !== originalTopic) {
+    return true;
+  }
+
+  const parsedMinutes = parseStrictDecimalMinutes(draft.minutesText);
+  if (
+    parsedMinutes === null ||
+    parsedMinutes !== Number(originalSession.minutes)
+  ) {
+    return true;
+  }
+
+  if (
+    draft.noteText !== undefined &&
+    draft.noteText !== null &&
+    typeof draft.noteText !== "string"
+  ) {
+    return true;
+  }
+
+  const rawDraftNote =
+    typeof draft.noteText === "string" ? draft.noteText : "";
+  if (normalizeLineBreaks(rawDraftNote).length > NOTE_MAX_LENGTH) {
+    return true;
+  }
+
+  const draftNote = normalizeSessionNote(rawDraftNote);
+  const originalNote = normalizeSessionNote(originalSession.note);
+  if (draftNote !== originalNote) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Builds sortable history records preserving each entry's original rawIndex.
+ * Tolerates legacy formats, duplicate entries, and future or invalid dates without throwing.
+ */
+function buildSessionRecords(rawSessions) {
+  if (!Array.isArray(rawSessions)) {
+    return [];
+  }
+
+  const records = [];
+  for (let rawIndex = 0; rawIndex < rawSessions.length; rawIndex += 1) {
+    const session = normalizarSesion(rawSessions[rawIndex]);
+    if (!session) {
+      continue;
+    }
+
+    const hasValidDate = isValidIsoDate(session.date);
+    const displayDateText = hasValidDate
+      ? formatearFechaLegible(session.date)
+      : typeof session.date === "string" && session.date.trim()
+        ? session.date.trim()
+        : "Fecha inválida";
+
+    records.push({ rawIndex, session, hasValidDate, displayDateText });
+  }
+
+  records.sort((a, b) => {
+    if (a.hasValidDate !== b.hasValidDate) {
+      return a.hasValidDate ? -1 : 1;
+    }
+    const dateComparison = String(b.session.date).localeCompare(
+      String(a.session.date)
+    );
+    if (dateComparison !== 0) {
+      return dateComparison;
+    }
+    return b.rawIndex - a.rawIndex;
+  });
+
+  return records;
+}
+
+/**
+ * Immutably replaces only rawIndex with updatedSession while preserving all other entries.
+ */
+function updateSessionAtIndex(rawSessions, rawIndex, updatedSession) {
+  if (
+    !Array.isArray(rawSessions) ||
+    !Number.isInteger(rawIndex) ||
+    rawIndex < 0 ||
+    rawIndex >= rawSessions.length ||
+    !normalizarSesion(rawSessions[rawIndex]) ||
+    !normalizarSesion(updatedSession)
+  ) {
+    return { ok: false, sessions: rawSessions };
+  }
+
+  const sessions = rawSessions.slice();
+  sessions[rawIndex] = { ...updatedSession };
+  return { ok: true, sessions };
+}
+
+/**
+ * Immutably removes only rawIndex while preserving all other entries.
+ */
+function deleteSessionAtIndex(rawSessions, rawIndex) {
+  if (
+    !Array.isArray(rawSessions) ||
+    !Number.isInteger(rawIndex) ||
+    rawIndex < 0 ||
+    rawIndex >= rawSessions.length ||
+    !normalizarSesion(rawSessions[rawIndex])
+  ) {
+    return { ok: false, sessions: rawSessions };
+  }
+
+  const sessions = rawSessions.slice();
+  sessions.splice(rawIndex, 1);
+  return { ok: true, sessions };
+}
+
+/**
+ * Maps each rawIndex containing a valid non-empty note to its registration-order note key.
+ */
+function buildNoteKeysByRawIndex(rawSessions) {
+  const occurrenceCounts = new Map();
+  const keyByRawIndex = new Map();
+
+  for (let rawIndex = 0; rawIndex < rawSessions.length; rawIndex += 1) {
+    const normalized = normalizarSesion(rawSessions[rawIndex]);
+    if (!normalized || typeof normalized.note !== "string" || !normalized.note) {
+      continue;
+    }
+
+    const baseKey = buildSessionNoteKey(normalized, 0);
+    const occurrence = (occurrenceCounts.get(baseKey) || 0) + 1;
+    occurrenceCounts.set(baseKey, occurrence);
+    keyByRawIndex.set(rawIndex, buildSessionNoteKey(normalized, occurrence));
+  }
+
+  return keyByRawIndex;
+}
+
+/**
+ * Remaps expanded note keys after an immutable update or delete so duplicate siblings
+ * never lose or swap their expansion state.
+ */
+function remapExpandedNoteKeysAfterChange(expandedKeys, oldRawSessions, action) {
+  if (!(expandedKeys instanceof Set)) {
+    return new Set();
+  }
+  if (!Array.isArray(oldRawSessions) || !action || typeof action !== "object") {
+    return new Set(expandedKeys);
+  }
+
+  let changeResult;
+  if (action.type === "update") {
+    changeResult = updateSessionAtIndex(
+      oldRawSessions,
+      action.rawIndex,
+      action.session
+    );
+  } else if (action.type === "delete") {
+    changeResult = deleteSessionAtIndex(oldRawSessions, action.rawIndex);
+  } else {
+    return new Set(expandedKeys);
+  }
+
+  if (!changeResult.ok) {
+    return new Set(expandedKeys);
+  }
+
+  const oldKeysByIndex = buildNoteKeysByRawIndex(oldRawSessions);
+  const newKeysByIndex = buildNoteKeysByRawIndex(changeResult.sessions);
+  const remapped = new Set();
+
+  for (const [newIndex, newKey] of newKeysByIndex.entries()) {
+    const oldIndex =
+      action.type === "delete"
+        ? newIndex < action.rawIndex
+          ? newIndex
+          : newIndex + 1
+        : newIndex;
+    const oldKey = oldKeysByIndex.get(oldIndex);
+    if (oldKey && expandedKeys.has(oldKey)) {
+      remapped.add(newKey);
+    }
+  }
+
+  return remapped;
+}
+
+/**
+ * Determines which control should receive focus after deleting the row at removedDisplayIndex.
+ */
+function getNextFocusTargetAfterDelete(orderedRawIndices, removedDisplayIndex) {
+  if (
+    !Array.isArray(orderedRawIndices) ||
+    !Number.isInteger(removedDisplayIndex) ||
+    removedDisplayIndex < 0 ||
+    removedDisplayIndex >= orderedRawIndices.length
+  ) {
+    return { type: "topic-input", rawIndex: null };
+  }
+
+  const remaining = orderedRawIndices.slice();
+  remaining.splice(removedDisplayIndex, 1);
+
+  if (remaining.length === 0) {
+    return { type: "topic-input", rawIndex: null };
+  }
+
+  const nextIndex =
+    removedDisplayIndex < remaining.length
+      ? removedDisplayIndex
+      : remaining.length - 1;
+  return { type: "delete-button", rawIndex: remaining[nextIndex] };
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -858,6 +1263,15 @@ if (typeof module !== "undefined" && module.exports) {
     clearSessionNotes,
     formatCleanupNotice,
     buildSessionNoteKey,
+    parseEditableSpanishDate,
+    parseStrictDecimalMinutes,
+    validateSessionInput,
+    hasUnsavedSessionChanges,
+    buildSessionRecords,
+    updateSessionAtIndex,
+    deleteSessionAtIndex,
+    remapExpandedNoteKeysAfterChange,
+    getNextFocusTargetAfterDelete,
   };
 }
 
@@ -910,6 +1324,1092 @@ if (typeof document !== "undefined") {
   const expandedNoteKeys = new Set();
   let renderedNoteEntries = [];
   let noteOverflowFrame = null;
+  let storageDegradedNotice = null;
+  let openRowState = null;
+
+  function getNormalizedSessions(sourceRawSessions = rawSessions) {
+    if (!Array.isArray(sourceRawSessions)) {
+      return [];
+    }
+    return sourceRawSessions.map(normalizarSesion).filter(Boolean);
+  }
+
+  function createActionIcon(action) {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+
+    const appendShape = (tag, attrs) => {
+      const shape = document.createElementNS(svgNS, tag);
+      for (const [key, value] of Object.entries(attrs)) {
+        shape.setAttribute(key, value);
+      }
+      svg.append(shape);
+    };
+
+    if (action === "edit") {
+      appendShape("path", {
+        d: "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
+      });
+      appendShape("path", { d: "m15 5 4 4" });
+    } else {
+      appendShape("path", { d: "M3 6h18" });
+      appendShape("path", { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" });
+      appendShape("path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" });
+      appendShape("line", { x1: "10", y1: "11", x2: "10", y2: "17" });
+      appendShape("line", { x1: "14", y1: "11", x2: "14", y2: "17" });
+    }
+
+    return svg;
+  }
+
+  function createCalendarIcon() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", "18");
+    svg.setAttribute("height", "18");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+
+    const appendShape = (tag, attrs) => {
+      const shape = document.createElementNS(svgNS, tag);
+      for (const [key, value] of Object.entries(attrs)) {
+        shape.setAttribute(key, value);
+      }
+      svg.append(shape);
+    };
+
+    appendShape("rect", { x: "3", y: "4", width: "18", height: "18", rx: "2", ry: "2" });
+    appendShape("line", { x1: "16", y1: "2", x2: "16", y2: "6" });
+    appendShape("line", { x1: "8", y1: "2", x2: "8", y2: "6" });
+    appendShape("line", { x1: "3", y1: "10", x2: "21", y2: "10" });
+
+    return svg;
+  }
+
+  function applyDateAutoSlash(input, event) {
+    const atEnd = input.selectionStart === input.value.length;
+    const isDelete = event.inputType && event.inputType.startsWith("delete");
+    if (!atEnd || isDelete || event.data === "/") {
+      return;
+    }
+
+    // Inserta "/" automáticamente solo si el usuario escribe dígitos seguidos
+    if (/^\d{1,2}\//.test(input.value) && !/^\d{2}\//.test(input.value)) {
+      return;
+    }
+
+    const digitsOnly = input.value.replace(/\D/g, "").slice(0, 8);
+    if (digitsOnly.length > 4) {
+      input.value = `${digitsOnly.slice(0, 2)}/${digitsOnly.slice(2, 4)}/${digitsOnly.slice(4)}`;
+    } else if (digitsOnly.length > 2) {
+      input.value = `${digitsOnly.slice(0, 2)}/${digitsOnly.slice(2)}`;
+    }
+  }
+
+  function findRowElement(rawIndex) {
+    if (!listaSesiones || !listaSesiones.children) {
+      return null;
+    }
+    const target = String(rawIndex);
+    for (const child of listaSesiones.children) {
+      if (child.dataset && child.dataset.rawIndex === target) {
+        return child;
+      }
+    }
+    return null;
+  }
+
+  function findRowActionButton(rawIndex, action) {
+    const row = findRowElement(rawIndex);
+    if (!row) {
+      return null;
+    }
+    const selector =
+      action === "edit" ? ".sesion-accion-editar" : ".sesion-accion-eliminar";
+    return row.querySelector(selector);
+  }
+
+  function renderNoteCounterDisplay(rawText, stateEl, counterEl) {
+    const state = getNoteCounterState(rawText);
+    counterEl.textContent = `${state.count} / ${NOTE_MAX_LENGTH}`;
+    counterEl.classList.toggle("is-warning", state.status === "warning");
+    counterEl.classList.toggle("is-limit", state.status === "limit");
+    counterEl.classList.toggle("is-overflow", state.status === "overflow");
+
+    if (stateEl) {
+      stateEl.classList.toggle("is-warning", state.status === "warning");
+      stateEl.classList.toggle("is-limit", state.status === "limit");
+      stateEl.classList.toggle("is-overflow", state.status === "overflow");
+      if (state.label) {
+        stateEl.textContent = state.label;
+        stateEl.hidden = false;
+      } else {
+        stateEl.textContent = "";
+        stateEl.hidden = true;
+      }
+    }
+
+    return state;
+  }
+
+  function reAnnounceElement(element, message) {
+    if (!element) {
+      return;
+    }
+    if (!element.hidden && element.textContent === message) {
+      element.textContent = "";
+      void element.offsetWidth;
+    }
+    element.textContent = message;
+    element.hidden = false;
+  }
+
+  function sessionExistsAtRawIndex(rawIndex) {
+    return (
+      Array.isArray(rawSessions) &&
+      Number.isInteger(rawIndex) &&
+      rawIndex >= 0 &&
+      rawIndex < rawSessions.length &&
+      Boolean(normalizarSesion(rawSessions[rawIndex]))
+    );
+  }
+
+  function findSessionRecord(sourceRawSessions, rawIndex) {
+    const records = buildSessionRecords(sourceRawSessions);
+    return records.find((entry) => entry.rawIndex === rawIndex) || null;
+  }
+
+  function showInlineEditError(errorEl, message, fieldInputs, errorField) {
+    if (!errorEl) {
+      return;
+    }
+    reAnnounceElement(errorEl, message);
+
+    for (const [key, inputEl] of Object.entries(fieldInputs)) {
+      if (!inputEl) {
+        continue;
+      }
+      if (key === errorField) {
+        inputEl.setAttribute("aria-invalid", "true");
+      } else {
+        inputEl.removeAttribute("aria-invalid");
+      }
+    }
+  }
+
+  function clearInlineEditFieldError(fieldKey, errorEl, inputEl) {
+    if (!openRowState || openRowState.errorField !== fieldKey) {
+      return;
+    }
+    openRowState.errorField = null;
+    openRowState.errorMessage = "";
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.hidden = true;
+    }
+    if (inputEl) {
+      inputEl.removeAttribute("aria-invalid");
+    }
+  }
+
+  function openEditRow(record) {
+    if (!sessionsReadOk || (openRowState && openRowState.inFlight)) {
+      return;
+    }
+
+    const initialDateText = record.hasValidDate
+      ? isoAFechaEsp(record.session.date)
+      : typeof record.session.date === "string"
+        ? record.session.date.trim()
+        : "";
+    const initialNoteText =
+      typeof record.session.note === "string" ? record.session.note : "";
+
+    openRowState = {
+      mode: "edit",
+      rawIndex: record.rawIndex,
+      originalSession: { ...record.session },
+      draft: {
+        dateText: initialDateText,
+        topic: record.session.topic,
+        minutesText: String(record.session.minutes),
+        noteText: initialNoteText,
+      },
+      noteStatus: getNoteCounterState(initialNoteText).status,
+      pendingAction: null,
+      errorMessage: "",
+      errorField: null,
+      isMissing: false,
+      inFlight: false,
+    };
+
+    renderizarSesiones(rawSessions);
+
+    const row = findRowElement(record.rawIndex);
+    const dateInput = row ? row.querySelector(".sesion-edit-input-fecha") : null;
+    if (dateInput && typeof dateInput.focus === "function") {
+      dateInput.focus();
+    }
+  }
+
+  function cancelEditRow(rawIndex) {
+    if (openRowState && openRowState.inFlight) {
+      return;
+    }
+
+    openRowState = null;
+    renderizarSesiones(rawSessions);
+
+    const editButton = findRowActionButton(rawIndex, "edit");
+    if (editButton && typeof editButton.focus === "function") {
+      editButton.focus();
+    }
+  }
+
+  function closeMissingEditRow() {
+    if (openRowState && openRowState.inFlight) {
+      return;
+    }
+    openRowState = null;
+    sesiones = getNormalizedSessions(rawSessions);
+    renderizarTodo(sesiones);
+  }
+
+  function openDeleteConfirmRow(record) {
+    if (!sessionsReadOk || (openRowState && openRowState.inFlight)) {
+      return;
+    }
+
+    openRowState = {
+      mode: "delete",
+      rawIndex: record.rawIndex,
+      errorMessage: "",
+      isMissing: false,
+      inFlight: false,
+    };
+
+    renderizarSesiones(rawSessions);
+
+    const row = findRowElement(record.rawIndex);
+    const cancelButton = row
+      ? row.querySelector(".sesion-delete-confirm .sesion-btn-secundario")
+      : null;
+    if (cancelButton && typeof cancelButton.focus === "function") {
+      cancelButton.focus();
+    }
+  }
+
+  function cancelDeleteConfirmRow(rawIndex) {
+    if (openRowState && openRowState.inFlight) {
+      return;
+    }
+
+    openRowState = null;
+    renderizarSesiones(rawSessions);
+
+    const deleteButton = findRowActionButton(rawIndex, "delete");
+    if (deleteButton && typeof deleteButton.focus === "function") {
+      deleteButton.focus();
+    }
+  }
+
+  function dismissUnsavedNotice(rawIndex) {
+    if (
+      !openRowState ||
+      openRowState.mode !== "edit" ||
+      openRowState.rawIndex !== rawIndex
+    ) {
+      return;
+    }
+
+    openRowState.pendingAction = null;
+    const row = findRowElement(rawIndex);
+    if (!row) {
+      return;
+    }
+
+    const notice = row.querySelector(".sesion-unsaved-notice");
+    if (notice && notice.parentNode) {
+      notice.parentNode.removeChild(notice);
+    }
+
+    const dateInput = row.querySelector(".sesion-edit-input-fecha");
+    if (dateInput && typeof dateInput.focus === "function") {
+      dateInput.focus();
+    }
+  }
+
+  function discardAndRunPendingAction() {
+    if (!openRowState || openRowState.inFlight || !openRowState.pendingAction) {
+      return;
+    }
+
+    const pending = openRowState.pendingAction;
+    openRowState = null;
+
+    const targetRecord = findSessionRecord(rawSessions, pending.rawIndex);
+    if (!targetRecord) {
+      renderizarSesiones(rawSessions);
+      return;
+    }
+
+    if (pending.action === "edit") {
+      openEditRow(targetRecord);
+    } else {
+      openDeleteConfirmRow(targetRecord);
+    }
+  }
+
+  function createUnsavedNoticeElement(rawIndex) {
+    const notice = document.createElement("div");
+    notice.className = "sesion-unsaved-notice";
+    notice.setAttribute("role", "alert");
+    notice.setAttribute("aria-live", "assertive");
+
+    const text = document.createElement("p");
+    text.className = "sesion-unsaved-notice-text";
+    text.textContent = SESSION_UNSAVED_NOTICE;
+
+    const actions = document.createElement("div");
+    actions.className = "sesion-unsaved-actions";
+
+    const keepEditingBtn = document.createElement("button");
+    keepEditingBtn.type = "button";
+    keepEditingBtn.className = "sesion-btn sesion-btn-secundario";
+    keepEditingBtn.textContent = "Seguir editando";
+    keepEditingBtn.addEventListener("click", () => {
+      dismissUnsavedNotice(rawIndex);
+    });
+
+    const discardBtn = document.createElement("button");
+    discardBtn.type = "button";
+    discardBtn.className = "sesion-btn sesion-btn-peligro";
+    discardBtn.textContent = "Descartar cambios";
+    discardBtn.addEventListener("click", () => {
+      discardAndRunPendingAction();
+    });
+
+    actions.append(keepEditingBtn, discardBtn);
+    notice.append(text, actions);
+    return notice;
+  }
+
+  function syncUnsavedNoticeInOpenRow(rawIndex, reAnnounce) {
+    const row = findRowElement(rawIndex);
+    const form = row ? row.querySelector(".sesion-edit-form") : null;
+    if (!form) {
+      return;
+    }
+
+    let notice = form.querySelector(".sesion-unsaved-notice");
+    if (!notice) {
+      notice = createUnsavedNoticeElement(rawIndex);
+      form.append(notice);
+      return;
+    }
+
+    if (reAnnounce) {
+      const textEl = notice.querySelector(".sesion-unsaved-notice-text");
+      if (textEl) {
+        reAnnounceElement(textEl, SESSION_UNSAVED_NOTICE);
+      }
+    }
+  }
+
+  function requestRowAction(targetAction, targetRawIndex) {
+    if (!sessionsReadOk || (openRowState && openRowState.inFlight)) {
+      return;
+    }
+
+    const targetRecord = findSessionRecord(rawSessions, targetRawIndex);
+    if (!targetRecord) {
+      return;
+    }
+
+    if (!openRowState) {
+      if (targetAction === "edit") {
+        openEditRow(targetRecord);
+      } else {
+        openDeleteConfirmRow(targetRecord);
+      }
+      return;
+    }
+
+    if (openRowState.mode === "delete") {
+      openRowState = null;
+      if (targetAction === "edit") {
+        openEditRow(targetRecord);
+      } else {
+        openDeleteConfirmRow(targetRecord);
+      }
+      return;
+    }
+
+    if (openRowState.mode === "edit") {
+      if (
+        openRowState.rawIndex === targetRawIndex &&
+        targetAction === "edit"
+      ) {
+        return;
+      }
+
+      if (
+        !hasUnsavedSessionChanges(
+          openRowState.originalSession,
+          openRowState.draft
+        )
+      ) {
+        openRowState = null;
+        if (targetAction === "edit") {
+          openEditRow(targetRecord);
+        } else {
+          openDeleteConfirmRow(targetRecord);
+        }
+        return;
+      }
+
+      openRowState.pendingAction = {
+        action: targetAction,
+        rawIndex: targetRawIndex,
+      };
+      syncUnsavedNoticeInOpenRow(openRowState.rawIndex, true);
+    }
+  }
+
+  function createDeleteConfirmPanel(rawIndex) {
+    const state = openRowState;
+
+    const panel = document.createElement("div");
+    panel.className = "sesion-delete-confirm";
+    panel.setAttribute("role", "region");
+    panel.setAttribute("aria-label", "Confirmar eliminación");
+
+    const prompt = document.createElement("p");
+    prompt.className = "sesion-delete-confirm-text";
+    prompt.textContent = SESSION_DELETE_CONFIRM_TEXT;
+
+    const errorEl = document.createElement("p");
+    errorEl.className = "sesion-edit-error";
+    errorEl.setAttribute("role", "alert");
+    errorEl.setAttribute("aria-live", "assertive");
+    errorEl.hidden = true;
+
+    const actions = document.createElement("div");
+    actions.className = "sesion-delete-confirm-actions";
+
+    const confirmButton = document.createElement("button");
+    confirmButton.type = "button";
+    confirmButton.className = "sesion-btn sesion-btn-peligro";
+    confirmButton.textContent = "Confirmar";
+
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "sesion-btn sesion-btn-secundario";
+    cancelButton.textContent = "Cancelar";
+
+    actions.append(confirmButton, cancelButton);
+
+    let refreshButton = null;
+    const ensureRefreshButton = () => {
+      if (refreshButton) {
+        return;
+      }
+      refreshButton = document.createElement("button");
+      refreshButton.type = "button";
+      refreshButton.className = "sesion-btn sesion-btn-secundario";
+      refreshButton.textContent = "Actualizar vista";
+      refreshButton.addEventListener("click", closeMissingEditRow);
+      actions.append(refreshButton);
+    };
+
+    if (state && state.errorMessage) {
+      errorEl.textContent = state.errorMessage;
+      errorEl.hidden = false;
+    }
+    if (state && state.isMissing) {
+      ensureRefreshButton();
+    }
+
+    cancelButton.addEventListener("click", () => {
+      cancelDeleteConfirmRow(rawIndex);
+    });
+
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelDeleteConfirmRow(rawIndex);
+      }
+    });
+
+    confirmButton.addEventListener("click", () => {
+      if (
+        !openRowState ||
+        openRowState.mode !== "delete" ||
+        openRowState.rawIndex !== rawIndex ||
+        openRowState.inFlight
+      ) {
+        return;
+      }
+
+      if (!sessionExistsAtRawIndex(rawIndex)) {
+        openRowState.errorMessage = SESSION_MISSING_ERROR;
+        openRowState.isMissing = true;
+        reAnnounceElement(errorEl, SESSION_MISSING_ERROR);
+        ensureRefreshButton();
+        return;
+      }
+
+      const orderedRawIndices = buildSessionRecords(rawSessions).map(
+        (entry) => entry.rawIndex
+      );
+      const removedDisplayIndex = orderedRawIndices.indexOf(rawIndex);
+
+      openRowState.inFlight = true;
+      confirmButton.disabled = true;
+
+      const previousRawSessions = rawSessions;
+      const deleteResult = deleteSessionAtIndex(rawSessions, rawIndex);
+
+      if (!deleteResult.ok) {
+        openRowState.inFlight = false;
+        confirmButton.disabled = false;
+        openRowState.errorMessage = SESSION_MISSING_ERROR;
+        openRowState.isMissing = true;
+        reAnnounceElement(errorEl, SESSION_MISSING_ERROR);
+        ensureRefreshButton();
+        return;
+      }
+
+      if (!guardarSesiones(deleteResult.sessions)) {
+        openRowState.inFlight = false;
+        confirmButton.disabled = false;
+        openRowState.errorMessage = SESSION_DELETE_ERROR;
+        reAnnounceElement(errorEl, SESSION_DELETE_ERROR);
+        if (typeof cancelButton.focus === "function") {
+          cancelButton.focus();
+        }
+        return;
+      }
+
+      const remappedKeys = remapExpandedNoteKeysAfterChange(
+        expandedNoteKeys,
+        previousRawSessions,
+        { type: "delete", rawIndex }
+      );
+      expandedNoteKeys.clear();
+      for (const key of remappedKeys) {
+        expandedNoteKeys.add(key);
+      }
+
+      rawSessions = deleteResult.sessions;
+      sesiones = getNormalizedSessions(rawSessions);
+      const focusTarget = getNextFocusTargetAfterDelete(
+        orderedRawIndices,
+        removedDisplayIndex
+      );
+      openRowState = null;
+
+      renderizarTodo(sesiones);
+
+      if (focusTarget.type === "topic-input") {
+        if (inputTema && typeof inputTema.focus === "function") {
+          inputTema.focus();
+        }
+      } else {
+        const nextRawIndex =
+          focusTarget.rawIndex > rawIndex
+            ? focusTarget.rawIndex - 1
+            : focusTarget.rawIndex;
+        const nextDeleteButton = findRowActionButton(
+          nextRawIndex,
+          "delete"
+        );
+        if (nextDeleteButton && typeof nextDeleteButton.focus === "function") {
+          nextDeleteButton.focus();
+        }
+      }
+    });
+
+    panel.append(prompt, errorEl, actions);
+    return panel;
+  }
+
+  function createInlineEditForm(rawIndex) {
+    const state = openRowState;
+    const today = obtenerFechaLocal();
+    const idPrefix = `sesion-edit-${rawIndex}`;
+
+    const form = document.createElement("form");
+    form.className = "sesion-edit-form";
+    form.setAttribute("novalidate", "");
+
+    const grid = document.createElement("div");
+    grid.className = "sesion-edit-grid";
+
+    // Date field
+    const dateField = document.createElement("div");
+    dateField.className = "sesion-edit-field";
+
+    const dateLabel = document.createElement("label");
+    dateLabel.setAttribute("for", `${idPrefix}-fecha`);
+    dateLabel.textContent = "Fecha (día/mes/año)";
+
+    const dateSelector = document.createElement("div");
+    dateSelector.className = "selector-fecha";
+
+    const dateInput = document.createElement("input");
+    dateInput.type = "text";
+    dateInput.id = `${idPrefix}-fecha`;
+    dateInput.className = "sesion-edit-input-fecha";
+    dateInput.setAttribute("inputmode", "numeric");
+    dateInput.setAttribute("maxlength", "10");
+    dateInput.setAttribute("placeholder", "DD/MM/AAAA");
+    dateInput.setAttribute("autocomplete", "off");
+    dateInput.required = true;
+    dateInput.value = state.draft.dateText;
+
+    const calendarBtn = document.createElement("button");
+    calendarBtn.type = "button";
+    calendarBtn.className = "boton-calendario";
+    calendarBtn.title = "Abrir calendario";
+    calendarBtn.setAttribute("aria-label", "Abrir calendario");
+    calendarBtn.append(createCalendarIcon());
+
+    const datePicker = document.createElement("input");
+    datePicker.type = "date";
+    datePicker.className = "fecha-picker-oculto";
+    datePicker.setAttribute("tabindex", "-1");
+    datePicker.setAttribute("aria-hidden", "true");
+    datePicker.min = SESSION_MIN_ISO_DATE;
+    datePicker.max = today;
+    const initialParsedDate = parseEditableSpanishDate(state.draft.dateText);
+    if (initialParsedDate.status === "ok" && initialParsedDate.iso <= today) {
+      datePicker.value = initialParsedDate.iso;
+    }
+
+    dateSelector.append(dateInput, calendarBtn, datePicker);
+    dateField.append(dateLabel, dateSelector);
+
+    // Minutes field
+    const minutesField = document.createElement("div");
+    minutesField.className = "sesion-edit-field";
+
+    const minutesLabel = document.createElement("label");
+    minutesLabel.setAttribute("for", `${idPrefix}-minutos`);
+    minutesLabel.textContent = "Minutos";
+
+    const minutesInput = document.createElement("input");
+    minutesInput.type = "text";
+    minutesInput.id = `${idPrefix}-minutos`;
+    minutesInput.className = "sesion-edit-input-minutos";
+    minutesInput.setAttribute("inputmode", "decimal");
+    minutesInput.setAttribute("autocomplete", "off");
+    minutesInput.setAttribute("placeholder", "Ej. 45");
+    minutesInput.required = true;
+    minutesInput.value = state.draft.minutesText;
+
+    minutesField.append(minutesLabel, minutesInput);
+
+    // Topic field (full width)
+    const topicField = document.createElement("div");
+    topicField.className = "sesion-edit-field sesion-edit-field-full";
+
+    const topicLabel = document.createElement("label");
+    topicLabel.setAttribute("for", `${idPrefix}-tema`);
+    topicLabel.textContent = "Tema";
+
+    const topicInput = document.createElement("input");
+    topicInput.type = "text";
+    topicInput.id = `${idPrefix}-tema`;
+    topicInput.className = "sesion-edit-input-tema";
+    topicInput.setAttribute("placeholder", "Ej. JavaScript, Inglés, Historia...");
+    topicInput.required = true;
+    topicInput.value = state.draft.topic;
+
+    topicField.append(topicLabel, topicInput);
+
+    // Note field (full width)
+    const noteField = document.createElement("div");
+    noteField.className = "sesion-edit-field sesion-edit-field-full";
+
+    const noteLabel = document.createElement("label");
+    noteLabel.setAttribute("for", `${idPrefix}-nota`);
+    noteLabel.textContent = "Nota (opcional)";
+
+    const noteInput = document.createElement("textarea");
+    noteInput.id = `${idPrefix}-nota`;
+    noteInput.className = "sesion-edit-input-nota";
+    noteInput.setAttribute("rows", "3");
+    noteInput.setAttribute("maxlength", String(NOTE_MAX_LENGTH));
+    noteInput.setAttribute(
+      "placeholder",
+      "Qué has repasado o qué te queda pendiente…"
+    );
+    noteInput.setAttribute(
+      "aria-describedby",
+      `${idPrefix}-nota-meta ${idPrefix}-error`
+    );
+    noteInput.value = state.draft.noteText;
+
+    const noteMeta = document.createElement("div");
+    noteMeta.id = `${idPrefix}-nota-meta`;
+    noteMeta.className = "nota-meta";
+
+    const noteStateEl = document.createElement("span");
+    noteStateEl.className = "nota-estado";
+    noteStateEl.hidden = true;
+
+    const noteCounterEl = document.createElement("span");
+    noteCounterEl.className = "nota-contador";
+
+    noteMeta.append(noteStateEl, noteCounterEl);
+
+    const noteLiveEl = document.createElement("span");
+    noteLiveEl.className = "sr-only";
+    noteLiveEl.setAttribute("role", "status");
+    noteLiveEl.setAttribute("aria-live", "polite");
+
+    // Initialize visual counter WITHOUT emitting an initial live announcement.
+    renderNoteCounterDisplay(state.draft.noteText, noteStateEl, noteCounterEl);
+
+    noteField.append(noteLabel, noteInput, noteMeta, noteLiveEl);
+
+    grid.append(dateField, minutesField, topicField, noteField);
+
+    // Inline error alert
+    const errorEl = document.createElement("p");
+    errorEl.id = `${idPrefix}-error`;
+    errorEl.className = "sesion-edit-error";
+    errorEl.setAttribute("role", "alert");
+    errorEl.setAttribute("aria-live", "assertive");
+    errorEl.hidden = true;
+
+    const fieldInputs = {
+      date: dateInput,
+      topic: topicInput,
+      minutes: minutesInput,
+      note: noteInput,
+    };
+
+    // Action buttons
+    const actions = document.createElement("div");
+    actions.className = "sesion-edit-actions";
+
+    const saveButton = document.createElement("button");
+    saveButton.type = "submit";
+    saveButton.className = "sesion-btn sesion-btn-primario";
+    saveButton.textContent = "Guardar";
+
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "sesion-btn sesion-btn-secundario";
+    cancelButton.textContent = "Cancelar";
+
+    actions.append(saveButton, cancelButton);
+
+    let refreshButton = null;
+    const ensureRefreshButton = () => {
+      if (refreshButton) {
+        return;
+      }
+      refreshButton = document.createElement("button");
+      refreshButton.type = "button";
+      refreshButton.className = "sesion-btn sesion-btn-secundario";
+      refreshButton.textContent = "Actualizar vista";
+      refreshButton.addEventListener("click", closeMissingEditRow);
+      actions.append(refreshButton);
+    };
+
+    if (state.errorMessage) {
+      errorEl.textContent = state.errorMessage;
+      errorEl.hidden = false;
+      if (state.errorField && fieldInputs[state.errorField]) {
+        fieldInputs[state.errorField].setAttribute("aria-invalid", "true");
+      }
+    }
+    if (state.isMissing) {
+      ensureRefreshButton();
+    }
+
+    // Event handlers keeping openRowState.draft synchronized at every keystroke
+    dateInput.addEventListener("input", (event) => {
+      applyDateAutoSlash(dateInput, event);
+      if (openRowState && openRowState.rawIndex === rawIndex) {
+        openRowState.draft.dateText = dateInput.value;
+      }
+      clearInlineEditFieldError("date", errorEl, dateInput);
+    });
+
+    dateInput.addEventListener("blur", () => {
+      const parsed = parseEditableSpanishDate(dateInput.value);
+      if (parsed.status !== "ok") {
+        return;
+      }
+      dateInput.value = isoAFechaEsp(parsed.iso);
+      if (openRowState && openRowState.rawIndex === rawIndex) {
+        openRowState.draft.dateText = dateInput.value;
+      }
+      if (parsed.iso <= obtenerFechaLocal()) {
+        datePicker.value = parsed.iso;
+      }
+    });
+
+    calendarBtn.addEventListener("click", () => {
+      const currentToday = obtenerFechaLocal();
+      datePicker.min = SESSION_MIN_ISO_DATE;
+      datePicker.max = currentToday;
+      const parsed = parseEditableSpanishDate(dateInput.value);
+      datePicker.value =
+        parsed.status === "ok" && parsed.iso <= currentToday
+          ? parsed.iso
+          : currentToday;
+
+      try {
+        if (typeof datePicker.showPicker === "function") {
+          datePicker.showPicker();
+          return;
+        }
+      } catch {
+        // Fallback para navegadores sin showPicker o si se bloquea la llamada
+      }
+      datePicker.click();
+    });
+
+    datePicker.addEventListener("change", () => {
+      if (!datePicker.value || !isValidIsoDate(datePicker.value)) {
+        return;
+      }
+      dateInput.value = isoAFechaEsp(datePicker.value);
+      if (openRowState && openRowState.rawIndex === rawIndex) {
+        openRowState.draft.dateText = dateInput.value;
+      }
+      clearInlineEditFieldError("date", errorEl, dateInput);
+    });
+
+    topicInput.addEventListener("input", () => {
+      if (openRowState && openRowState.rawIndex === rawIndex) {
+        openRowState.draft.topic = topicInput.value;
+      }
+      clearInlineEditFieldError("topic", errorEl, topicInput);
+    });
+
+    minutesInput.addEventListener("input", () => {
+      if (openRowState && openRowState.rawIndex === rawIndex) {
+        openRowState.draft.minutesText = minutesInput.value;
+      }
+      clearInlineEditFieldError("minutes", errorEl, minutesInput);
+    });
+
+    noteInput.addEventListener("input", () => {
+      if (!openRowState || openRowState.rawIndex !== rawIndex) {
+        return;
+      }
+      openRowState.draft.noteText = noteInput.value;
+
+      const previousStatus = openRowState.noteStatus;
+      const counterState = renderNoteCounterDisplay(
+        noteInput.value,
+        noteStateEl,
+        noteCounterEl
+      );
+
+      if (
+        counterState.status === "limit" &&
+        previousStatus !== "limit" &&
+        previousStatus !== "overflow"
+      ) {
+        noteLiveEl.textContent = "";
+        void noteLiveEl.offsetWidth;
+        noteLiveEl.textContent = NOTE_COUNTER_LIMIT_LABEL;
+      } else if (
+        counterState.status !== "limit" &&
+        counterState.status !== "overflow"
+      ) {
+        noteLiveEl.textContent = "";
+      }
+
+      openRowState.noteStatus = counterState.status;
+      clearInlineEditFieldError("note", errorEl, noteInput);
+    });
+
+    cancelButton.addEventListener("click", () => {
+      cancelEditRow(rawIndex);
+    });
+
+    form.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (
+          openRowState &&
+          openRowState.rawIndex === rawIndex &&
+          openRowState.pendingAction !== null
+        ) {
+          dismissUnsavedNotice(rawIndex);
+        } else {
+          cancelEditRow(rawIndex);
+        }
+      }
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (
+        !openRowState ||
+        openRowState.mode !== "edit" ||
+        openRowState.rawIndex !== rawIndex ||
+        openRowState.inFlight
+      ) {
+        return;
+      }
+
+      if (!sessionExistsAtRawIndex(rawIndex)) {
+        openRowState.errorField = null;
+        openRowState.errorMessage = SESSION_MISSING_ERROR;
+        openRowState.isMissing = true;
+        showInlineEditError(errorEl, SESSION_MISSING_ERROR, fieldInputs, null);
+        ensureRefreshButton();
+        return;
+      }
+
+      openRowState.draft.dateText = dateInput.value;
+      openRowState.draft.topic = topicInput.value;
+      openRowState.draft.minutesText = minutesInput.value;
+      openRowState.draft.noteText = noteInput.value;
+
+      const validation = validateSessionInput(
+        openRowState.draft,
+        obtenerFechaLocal()
+      );
+      if (!validation.ok) {
+        openRowState.errorField = validation.field;
+        openRowState.errorMessage = validation.error;
+        showInlineEditError(
+          errorEl,
+          validation.error,
+          fieldInputs,
+          validation.field
+        );
+        const invalidInput = fieldInputs[validation.field];
+        if (invalidInput && typeof invalidInput.focus === "function") {
+          invalidInput.focus();
+        }
+        return;
+      }
+
+      openRowState.inFlight = true;
+      saveButton.disabled = true;
+
+      const previousRawSessions = rawSessions;
+      const previousExpandedKeys = expandedNoteKeys;
+      const updateResult = updateSessionAtIndex(
+        rawSessions,
+        rawIndex,
+        validation.session
+      );
+
+      if (!updateResult.ok) {
+        openRowState.inFlight = false;
+        saveButton.disabled = false;
+        openRowState.errorField = null;
+        openRowState.errorMessage = SESSION_MISSING_ERROR;
+        openRowState.isMissing = true;
+        showInlineEditError(errorEl, SESSION_MISSING_ERROR, fieldInputs, null);
+        ensureRefreshButton();
+        return;
+      }
+
+      if (!guardarSesiones(updateResult.sessions)) {
+        openRowState.inFlight = false;
+        saveButton.disabled = false;
+        openRowState.errorField = null;
+        openRowState.errorMessage = SESSION_SAVE_ERROR;
+        showInlineEditError(errorEl, SESSION_SAVE_ERROR, fieldInputs, null);
+        if (typeof saveButton.focus === "function") {
+          saveButton.focus();
+        }
+        return;
+      }
+
+      const remappedKeys = remapExpandedNoteKeysAfterChange(
+        previousExpandedKeys,
+        previousRawSessions,
+        { type: "update", rawIndex, session: validation.session }
+      );
+      expandedNoteKeys.clear();
+      for (const key of remappedKeys) {
+        expandedNoteKeys.add(key);
+      }
+
+      const dateChanged =
+        openRowState.originalSession.date !== validation.session.date;
+      rawSessions = updateResult.sessions;
+      sesiones = getNormalizedSessions(rawSessions);
+      openRowState = null;
+
+      renderizarTodo(sesiones);
+
+      const restoredEditButton = findRowActionButton(rawIndex, "edit");
+      if (restoredEditButton && typeof restoredEditButton.focus === "function") {
+        restoredEditButton.focus();
+      }
+      if (dateChanged) {
+        const relocatedRow = findRowElement(rawIndex);
+        if (relocatedRow && typeof relocatedRow.scrollIntoView === "function") {
+          relocatedRow.scrollIntoView({
+            block: "nearest",
+            behavior: getPrefersReducedMotion() ? "auto" : "smooth",
+          });
+        }
+      }
+    });
+
+    form.append(grid, errorEl, actions);
+    if (state.pendingAction !== null) {
+      form.append(createUnsavedNoticeElement(rawIndex));
+    }
+    return form;
+  }
+
+  function renderStorageDegradedNotice() {
+    if (!listaSesiones || !listaSesiones.parentNode) {
+      return;
+    }
+
+    if (sessionsReadOk) {
+      if (storageDegradedNotice && storageDegradedNotice.parentNode) {
+        storageDegradedNotice.parentNode.removeChild(storageDegradedNotice);
+      }
+      return;
+    }
+
+    if (!storageDegradedNotice) {
+      storageDegradedNotice = document.createElement("p");
+      storageDegradedNotice.id = "sessions-storage-notice";
+      storageDegradedNotice.className = "sessions-storage-notice";
+      storageDegradedNotice.setAttribute("role", "status");
+      storageDegradedNotice.textContent = SESSION_STORAGE_DEGRADED_NOTICE;
+    }
+
+    if (storageDegradedNotice.parentNode !== listaSesiones.parentNode) {
+      listaSesiones.parentNode.insertBefore(storageDegradedNotice, listaSesiones);
+    }
+  }
 
   function getMediaQueryList(query) {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -1288,69 +2788,59 @@ if (typeof document !== "undefined") {
     }
   }
 
-  function renderizarSesiones(sesiones) {
-    const sesionesOrdenadas = ordenarSesiones(sesiones);
+  function renderizarSesiones(sourceRawSessions = rawSessions) {
+    const records = buildSessionRecords(sourceRawSessions);
+    const noteKeysByRawIndex = buildNoteKeysByRawIndex(sourceRawSessions);
+    renderStorageDegradedNotice();
     listaSesiones.innerHTML = "";
     renderedNoteEntries = [];
 
-    if (sesionesOrdenadas.length === 0) {
+    if (records.length === 0) {
       estadoVacio.hidden = false;
       return;
     }
 
     estadoVacio.hidden = true;
-
-    // Assign occurrence indices in registration order so new duplicates added on top
-    // never shift the temporal expansion key of existing sessions.
-    const occurrenceCounts = new Map();
-    const noteKeysBySession = new Map();
-    for (const sesion of sesiones) {
-      if (!sesion || typeof sesion.note !== "string" || !sesion.note) {
-        continue;
-      }
-
-      const baseKey = buildSessionNoteKey(sesion, 0);
-      const occurrence = (occurrenceCounts.get(baseKey) || 0) + 1;
-      occurrenceCounts.set(baseKey, occurrence);
-
-      const noteKey = buildSessionNoteKey(sesion, occurrence);
-      const existingKeys = noteKeysBySession.get(sesion);
-      if (existingKeys) {
-        existingKeys.push(noteKey);
-      } else {
-        noteKeysBySession.set(sesion, [noteKey]);
-      }
-    }
-
     let noteElementIndex = 0;
 
-    for (const sesion of sesionesOrdenadas) {
+    for (const record of records) {
+      const { rawIndex, session, displayDateText } = record;
+      const isEditingThisRow =
+        openRowState !== null &&
+        openRowState.rawIndex === rawIndex &&
+        openRowState.mode === "edit";
+      const isConfirmingThisRow =
+        openRowState !== null &&
+        openRowState.rawIndex === rawIndex &&
+        openRowState.mode === "delete";
+
       const item = document.createElement("li");
       item.className = "sesion-item";
+      item.dataset.rawIndex = String(rawIndex);
+
+      if (isEditingThisRow) {
+        item.classList.add("is-editing", "is-open");
+        item.append(createInlineEditForm(rawIndex));
+        listaSesiones.append(item);
+        continue;
+      }
 
       const info = document.createElement("div");
       info.className = "sesion-info";
 
       const tema = document.createElement("p");
       tema.className = "sesion-tema";
-      tema.textContent = sesion.topic;
+      tema.textContent = session.topic;
 
       const fecha = document.createElement("p");
       fecha.className = "sesion-fecha";
-      fecha.textContent = formatearFechaLegible(sesion.date);
-
-      const minutos = document.createElement("span");
-      minutos.className = "sesion-minutos";
-      minutos.textContent = `${sesion.minutes} min`;
+      fecha.textContent = displayDateText;
 
       info.append(tema, fecha);
 
-      if (typeof sesion.note === "string" && sesion.note) {
-        const queuedKeys = noteKeysBySession.get(sesion);
+      if (typeof session.note === "string" && session.note) {
         const noteKey =
-          queuedKeys && queuedKeys.length > 0
-            ? queuedKeys.pop()
-            : buildSessionNoteKey(sesion, 1);
+          noteKeysByRawIndex.get(rawIndex) || buildSessionNoteKey(session, 1);
         const isExpanded = expandedNoteKeys.has(noteKey);
         noteElementIndex += 1;
 
@@ -1361,7 +2851,7 @@ if (typeof document !== "undefined") {
         const noteElement = document.createElement("p");
         noteElement.className = "sesion-nota";
         noteElement.id = `sesion-nota-${noteElementIndex}`;
-        noteElement.textContent = sesion.note;
+        noteElement.textContent = session.note;
         if (!isExpanded) {
           noteElement.classList.add("is-clamped");
         }
@@ -1393,20 +2883,72 @@ if (typeof document !== "undefined") {
         renderedNoteEntries.push({ noteElement, toggleButton, noteKey });
       }
 
-      item.append(info, minutos);
+      const side = document.createElement("div");
+      side.className = "sesion-lado";
+
+      const minutos = document.createElement("span");
+      minutos.className = "sesion-minutos";
+      minutos.textContent = `${session.minutes} min`;
+      side.append(minutos);
+
+      if (!isEditingThisRow) {
+        const actions = document.createElement("div");
+        actions.className = "sesion-acciones";
+
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "sesion-accion-btn sesion-accion-editar";
+        editButton.title = "Editar sesión";
+        editButton.setAttribute(
+          "aria-label",
+          `Editar sesión: ${session.topic} (${displayDateText})`
+        );
+        editButton.dataset.action = "edit";
+        editButton.dataset.rawIndex = String(rawIndex);
+        editButton.disabled = !sessionsReadOk;
+        editButton.append(createActionIcon("edit"));
+        editButton.addEventListener("click", () => {
+          requestRowAction("edit", rawIndex);
+        });
+
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "sesion-accion-btn sesion-accion-eliminar";
+        deleteButton.title = "Eliminar sesión";
+        deleteButton.setAttribute(
+          "aria-label",
+          `Eliminar sesión: ${session.topic} (${displayDateText})`
+        );
+        deleteButton.dataset.action = "delete";
+        deleteButton.dataset.rawIndex = String(rawIndex);
+        deleteButton.disabled = !sessionsReadOk;
+        deleteButton.append(createActionIcon("delete"));
+        deleteButton.addEventListener("click", () => {
+          requestRowAction("delete", rawIndex);
+        });
+
+        actions.append(editButton, deleteButton);
+        side.append(actions);
+      }
+
+      item.append(info, side);
+      if (isConfirmingThisRow) {
+        item.classList.add("is-confirming", "is-open");
+        item.append(createDeleteConfirmPanel(rawIndex));
+      }
       listaSesiones.append(item);
     }
 
     scheduleNoteOverflowUpdate();
   }
 
-  function renderizarTodo(sesiones) {
+  function renderizarTodo(sourceSessions = sesiones) {
     const hoy = obtenerFechaLocal();
-    renderizarRacha(sesiones);
-    renderWeeklyGoal(sesiones, hoy);
-    renderizarDiasMes(sesiones);
-    renderHeatmap(sesiones);
-    renderizarSesiones(sesiones);
+    renderizarRacha(sourceSessions);
+    renderWeeklyGoal(sourceSessions, hoy);
+    renderizarDiasMes(sourceSessions);
+    renderHeatmap(sourceSessions);
+    renderizarSesiones(rawSessions);
   }
 
   function prepararFechaPorDefecto() {
@@ -1512,7 +3054,9 @@ if (typeof document !== "undefined") {
   }
 
   // Mantiene compatibilidad si había sesiones guardadas con { fecha, tema, minutos, nota }
-  const sesiones = rawSessionsResult.rawSessions.map(normalizarSesion).filter(Boolean);
+  let rawSessions = rawSessionsResult.ok ? rawSessionsResult.rawSessions.slice() : [];
+  let sessionsReadOk = rawSessionsResult.ok;
+  let sesiones = getNormalizedSessions(rawSessions);
   let weeklyGoal = loadWeeklyGoal();
   let isGoalEditorOpen = false;
 
@@ -1610,23 +3154,7 @@ if (typeof document !== "undefined") {
   });
 
   inputFecha.addEventListener("input", (evento) => {
-    const alFinal = inputFecha.selectionStart === inputFecha.value.length;
-    const esBorrado = evento.inputType && evento.inputType.startsWith("delete");
-    if (!alFinal || esBorrado || evento.data === "/") {
-      return;
-    }
-
-    // Inserta "/" automáticamente solo si el usuario escribe dígitos seguidos
-    if (/^\d{1,2}\//.test(inputFecha.value) && !/^\d{2}\//.test(inputFecha.value)) {
-      return;
-    }
-
-    const soloDigitos = inputFecha.value.replace(/\D/g, "").slice(0, 8);
-    if (soloDigitos.length > 4) {
-      inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2, 4)}/${soloDigitos.slice(4)}`;
-    } else if (soloDigitos.length > 2) {
-      inputFecha.value = `${soloDigitos.slice(0, 2)}/${soloDigitos.slice(2)}`;
-    }
+    applyDateAutoSlash(inputFecha, evento);
   });
 
   inputFecha.addEventListener("blur", () => {
@@ -1773,13 +3301,14 @@ if (typeof document !== "undefined") {
       ...(note !== null ? { note } : {}),
     };
 
-    sesiones.push(nuevaSesion);
-    if (!guardarSesiones(sesiones)) {
-      sesiones.pop();
+    rawSessions.push(nuevaSesion);
+    if (!guardarSesiones(rawSessions)) {
+      rawSessions.pop();
       mostrarError("No se pudieron guardar los datos en este navegador.");
       return;
     }
 
+    sesiones = getNormalizedSessions(rawSessions);
     renderizarTodo(sesiones);
 
     formulario.reset();
