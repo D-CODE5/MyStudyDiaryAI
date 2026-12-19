@@ -1,8 +1,8 @@
 # MyStudyDiaryAI (Study Diary)
 
-> ✅ **Status:** Day 2 completed — functional static web app with a study consistency heatmap and unit tests.
+> ✅ **Status:** Day 3 completed — functional static web app with a weekly study goal, activity heatmap, dark mode, and unit tests.
 
-A static web app designed to log study sessions, track current and best streaks, view weekly and monthly summaries, and visualize the last 12 weeks in an activity heatmap to stay motivated.
+A static web app designed to log study sessions, track current and best streaks, view weekly and monthly summaries, follow a weekly study goal, visualize the last 12 weeks in an activity heatmap, and switch between light and dark themes to stay motivated.
 
 This is my first hands-on project for the **AI Development Course**, built with an AI-assisted software engineering workflow (rather than *vibe coding*).
 
@@ -11,16 +11,18 @@ This is my first hands-on project for the **AI Development Course**, built with 
 - **Session logging:** Spanish-language form with local-time date input in **`DD/MM/YYYY`** format (defaults to today, editable manually or via calendar picker for past days, future dates disallowed), required topic, and positive study minutes with inline validation.
 - **Streak tracking:** Displays both **current streak** (`🔥`) and **best streak** (`🏆`) at equal size. A day counts if it has at least one session, the current streak stays alive if you studied yesterday and haven't logged today yet, multiple sessions on the same day count as one day, and future dates are excluded.
 - **Weekly and monthly summaries:** Local-time counters for **total minutes studied this week** (`⏱️`, Monday to Sunday) and **days studied this month** (`📅`), excluding future dates.
+- **Weekly study goal:** Set, edit, or remove an integer weekly goal (`1`–`10080` min) integrated in the hero header, showing `<studied> / <goal> min`, floored integer percentage, accessible progress bar (`0`–`100 %`), remaining or extra minutes (`+X min`), shared achievement style when met or exceeded, live updates even while editing without losing drafts, inline validation, keyboard support (`Enter`, scoped `Escape`), resilient error handling, and automatic Monday reset in local time.
 - **Activity heatmap (last 12 weeks):** `12 × 7` grid (`84` days, Monday to Sunday) with 5 fixed daily intensity levels (`0`, `<30`, `30–59`, `60–119`, `120+ min`), visually distinct future days with a dashed border, highlighted current day, legend, and accessible day details on hover, focus, or tap.
+- **Dark mode & accessible theme switch:** Follows the OS/browser theme on first visit (falling back to light) and tracks live system changes until a manual choice is saved. Compact top-right slider switch (`role="switch"`, sun/moon icons, keyboard `Enter`/`Space` support) persists the manual choice independently and overrides subsequent OS changes. Features a soft petrol-teal dark palette with WCAG AA contrast, dark-adapted heatmap levels and today outline, `color-scheme` and dynamic `<meta name="theme-color">`, anti-flash inline `<head>` script, brief `150 ms` interruptible transition respecting `prefers-reduced-motion: reduce`, `forced-colors` support, and full UI state preservation when switching.
 - **Session history:** Sessions ordered from most recent to oldest (within the same day, the latest added appears first).
-- **Local persistence:** Saved in `localStorage` (`diario-estudio-sesiones`) with no server or database required, preserving backwards compatibility with earlier saved sessions.
+- **Local persistence:** Saved in `localStorage` across three separate keys — `diario-estudio-sesiones` (sessions), `diario-estudio-objetivo-semanal` (weekly study goal), and `diario-estudio-tema` (manual theme preference) — with no server or database required, preserving backwards compatibility so saved sessions are never lost.
 
 ## 🛠️ Tech Stack
 
 - **Vanilla HTML5, CSS3, and JavaScript:** Zero frameworks, external libraries, or build steps.
-- **Responsive design:** Petrol-teal study notebook aesthetic adapted from mobile (`320 px` / `375 px`) to a two-column desktop layout.
+- **Responsive design:** Petrol-teal study notebook aesthetic with light and dark themes, adapted from mobile (`320 px` / `375 px`) to a two-column desktop layout.
 - **Direct execution (`file://`):** No ES modules or local file `fetch` calls — opens directly by double-clicking `index.html`.
-- **Automated tests:** Pure-logic unit tests using Node's built-in test runner (`node --test`) with zero external dependencies.
+- **Automated tests:** `50` pure-logic unit tests using Node's built-in test runner (`node --test`) with zero external dependencies.
 
 ## 📂 Project Structure
 
@@ -28,11 +30,13 @@ This is my first hands-on project for the **AI Development Course**, built with 
 MyStudyDiaryAI/
 ├── .gitignore                # Shared repository exclusions (.env and .env.*)
 ├── README.md                 # Project documentation
-├── index.html                # Web structure
-├── styles.css                # Styling and responsive layout
-├── app.js                    # Local dates, streaks, heatmap logic, and localStorage persistence
+├── index.html                # Web structure and anti-flash initial theme script
+├── styles.css                # Light/dark theming, transitions, and responsive layout
+├── app.js                    # Local dates, streaks, weekly goal, heatmap, theme switch, and localStorage persistence
 └── tests/
-    └── heatmap.test.js       # Unit tests with node --test
+    ├── heatmap.test.js       # Heatmap and local-date unit tests
+    ├── weekly-goal.test.js   # Weekly study goal unit tests
+    └── dark-mode.test.js     # Theme normalization and toggle unit tests
 ```
 
 ## 💻 How to Use
