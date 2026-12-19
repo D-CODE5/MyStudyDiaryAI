@@ -8,6 +8,14 @@ const WEEKLY_GOAL_INVALID_ERROR =
   "El objetivo debe ser un número entero entre 1 y 10080 minutos.";
 const WEEKLY_GOAL_STORAGE_ERROR =
   "No se pudo guardar el cambio del objetivo semanal en este navegador.";
+const THEME_STORAGE_KEY = "diario-estudio-tema";
+const THEME_LIGHT = "light";
+const THEME_DARK = "dark";
+const THEME_META_COLORS = {
+  light: "#eef2f5",
+  dark: "#111a21",
+};
+const THEME_TRANSITION_MS = 150;
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -547,6 +555,43 @@ function calculateWeeklyGoalProgress(sessions, rawGoal, today) {
   };
 }
 
+/**
+ * Normalizes a stored theme preference string to "light" or "dark", or returns null if invalid.
+ */
+function normalizeStoredTheme(rawValue) {
+  if (typeof rawValue !== "string") {
+    return null;
+  }
+
+  const normalized = rawValue.trim().toLowerCase();
+  if (normalized === THEME_LIGHT || normalized === THEME_DARK) {
+    return normalized;
+  }
+
+  return null;
+}
+
+/**
+ * Resolves the effective theme giving priority to a valid manual preference over the system preference.
+ */
+function resolveEffectiveTheme(storedPreference, systemPrefersDark) {
+  const manualTheme = normalizeStoredTheme(storedPreference);
+  if (manualTheme !== null) {
+    return manualTheme;
+  }
+
+  return systemPrefersDark === true ? THEME_DARK : THEME_LIGHT;
+}
+
+/**
+ * Returns the opposite theme for toggling between light and dark modes.
+ */
+function getNextTheme(currentTheme) {
+  return normalizeStoredTheme(currentTheme) === THEME_DARK
+    ? THEME_LIGHT
+    : THEME_DARK;
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -576,6 +621,9 @@ if (typeof module !== "undefined" && module.exports) {
     formatSpanishNumber,
     formatMinutesSpanish,
     calculateWeeklyGoalProgress,
+    normalizeStoredTheme,
+    resolveEffectiveTheme,
+    getNextTheme,
   };
 }
 
@@ -611,8 +659,111 @@ if (typeof document !== "undefined") {
   const mensajeError = document.getElementById("mensaje-error");
   const listaSesiones = document.getElementById("lista-sesiones");
   const estadoVacio = document.getElementById("estado-vacio");
+  const themeToggle = document.getElementById("theme-toggle");
+  const metaThemeColor = document.querySelector('meta[name="theme-color"]');
 
   let hasScrolledHeatmapToEnd = false;
+  let themeTransitionTimer = null;
+
+  function getMediaQueryList(query) {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return null;
+    }
+
+    try {
+      return window.matchMedia(query);
+    } catch {
+      return null;
+    }
+  }
+
+  function subscribeMediaQuery(mediaQueryList, listener) {
+    if (!mediaQueryList) {
+      return;
+    }
+
+    if (typeof mediaQueryList.addEventListener === "function") {
+      mediaQueryList.addEventListener("change", listener);
+    } else if (typeof mediaQueryList.addListener === "function") {
+      mediaQueryList.addListener(listener);
+    }
+  }
+
+  const darkMediaQuery = getMediaQueryList("(prefers-color-scheme: dark)");
+  const reducedMotionQuery = getMediaQueryList("(prefers-reduced-motion: reduce)");
+
+  function loadStoredTheme() {
+    try {
+      return normalizeStoredTheme(localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  }
+
+  function saveStoredTheme(theme) {
+    const normalized = normalizeStoredTheme(theme);
+    if (normalized === null) {
+      return false;
+    }
+
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, normalized);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function getSystemPrefersDark() {
+    try {
+      return Boolean(darkMediaQuery && darkMediaQuery.matches === true);
+    } catch {
+      return false;
+    }
+  }
+
+  function getPrefersReducedMotion() {
+    try {
+      return Boolean(reducedMotionQuery && reducedMotionQuery.matches === true);
+    } catch {
+      return false;
+    }
+  }
+
+  function clearThemeTransition() {
+    if (themeTransitionTimer !== null) {
+      clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = null;
+    }
+    document.documentElement.classList.remove("theme-transition");
+  }
+
+  function applyTheme(theme, animate) {
+    const nextTheme =
+      normalizeStoredTheme(theme) === THEME_DARK ? THEME_DARK : THEME_LIGHT;
+
+    if (animate && !getPrefersReducedMotion()) {
+      if (themeTransitionTimer !== null) {
+        clearTimeout(themeTransitionTimer);
+      }
+      document.documentElement.classList.add("theme-transition");
+      void document.documentElement.offsetWidth;
+      themeTransitionTimer = setTimeout(
+        clearThemeTransition,
+        THEME_TRANSITION_MS + 30
+      );
+    } else {
+      clearThemeTransition();
+    }
+
+    document.documentElement.setAttribute("data-theme", nextTheme);
+    if (themeToggle) {
+      themeToggle.setAttribute("aria-checked", String(nextTheme === THEME_DARK));
+    }
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute("content", THEME_META_COLORS[nextTheme]);
+    }
+  }
 
   function cargarSesiones() {
     try {
@@ -1063,7 +1214,34 @@ if (typeof document !== "undefined") {
     inputTema.focus();
   });
 
+  if (themeToggle) {
+    themeToggle.addEventListener("click", () => {
+      const currentTheme = document.documentElement.getAttribute("data-theme");
+      const nextTheme = getNextTheme(currentTheme);
+      saveStoredTheme(nextTheme);
+      applyTheme(nextTheme, true);
+    });
+  }
+
+  subscribeMediaQuery(darkMediaQuery, (event) => {
+    if (loadStoredTheme() !== null) {
+      return;
+    }
+    applyTheme(event && event.matches ? THEME_DARK : THEME_LIGHT, true);
+  });
+
+  subscribeMediaQuery(reducedMotionQuery, (event) => {
+    if (event && event.matches) {
+      clearThemeTransition();
+    }
+  });
+
   // Inicialización al cargar la página
+  const initialTheme = resolveEffectiveTheme(
+    loadStoredTheme(),
+    getSystemPrefersDark()
+  );
+  applyTheme(initialTheme, false);
   prepararFechaPorDefecto();
   renderizarTodo(sesiones);
 }

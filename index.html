@@ -4,13 +4,92 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Diario de Estudio</title>
+    <meta name="theme-color" content="#eef2f5" />
+    <script>
+      (function () {
+        var stored = null;
+        try {
+          stored = localStorage.getItem("diario-estudio-tema");
+        } catch (e) {
+          stored = null;
+        }
+        var normalized = typeof stored === "string" ? stored.trim().toLowerCase() : "";
+        var manual = normalized === "dark" || normalized === "light" ? normalized : null;
+        var systemDark = false;
+        if (manual === null && typeof window.matchMedia === "function") {
+          try {
+            systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches === true;
+          } catch (e) {
+            systemDark = false;
+          }
+        }
+        var theme = manual !== null ? manual : systemDark ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute("content", theme === "dark" ? "#111a21" : "#eef2f5");
+        }
+      })();
+    </script>
     <link rel="stylesheet" href="styles.css" />
     <script src="app.js" defer></script>
   </head>
   <body>
     <main class="pagina">
       <header class="portada" aria-label="Resumen de estudio">
-        <h1 class="titulo">Diario de Estudio</h1>
+        <div class="portada-cabecera">
+          <h1 class="titulo">Diario de Estudio</h1>
+          <button
+            type="button"
+            id="theme-toggle"
+            class="theme-toggle"
+            role="switch"
+            aria-checked="false"
+            aria-label="Modo oscuro"
+          >
+            <span class="theme-toggle-track" aria-hidden="true">
+              <span class="theme-toggle-thumb"></span>
+              <span class="theme-toggle-icon theme-toggle-sun">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="4" />
+                  <line x1="12" y1="2" x2="12" y2="5" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                  <line x1="4.93" y1="4.93" x2="7.05" y2="7.05" />
+                  <line x1="16.95" y1="16.95" x2="19.07" y2="19.07" />
+                  <line x1="2" y1="12" x2="5" y2="12" />
+                  <line x1="19" y1="12" x2="22" y2="12" />
+                  <line x1="4.93" y1="19.07" x2="7.05" y2="16.95" />
+                  <line x1="16.95" y1="7.05" x2="19.07" y2="4.93" />
+                </svg>
+              </span>
+              <span class="theme-toggle-icon theme-toggle-moon">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              </span>
+            </span>
+          </button>
+        </div>
 
         <div class="rachas-grid">
           <div class="racha-bloque">

@@ -1,14 +1,47 @@
 :root {
+  color-scheme: light;
   --lienzo: #eef2f5;
   --hoja: #ffffff;
+  --input-fondo: #ffffff;
   --tinta: #162332;
   --tinta-suave: #526375;
+  --placeholder: #748495;
   --borde: #cfd8e1;
+  --borde-sutil: var(--borde);
   --primario: #155e63;
   --primario-oscuro: #0f464a;
   --primario-suave: #e4f0ef;
+  --acento-texto: var(--primario);
+  --boton-fondo: var(--primario);
+  --boton-hover: var(--primario-oscuro);
+  --boton-active: #0c393c;
+  --boton-borde: transparent;
+  --foco-borde: var(--primario);
+  --foco-halo: rgba(21, 94, 99, 0.2);
   --error: #b91c1c;
   --error-fondo: #fef2f2;
+  --logro-tinta: var(--tinta);
+  --weekly-goal-input-bg: #ffffff;
+  --weekly-goal-input-border: rgba(255, 255, 255, 0.65);
+  --weekly-goal-save-bg: #ffffff;
+  --weekly-goal-save-hover: var(--primario-suave);
+  --weekly-goal-error-borde: var(--error);
+  --hm-level-0: #e4eaef;
+  --hm-level-1: #bdd8d6;
+  --hm-level-2: #6ea8a5;
+  --hm-level-3: #2a7d7e;
+  --hm-level-4: #0f464a;
+  --hm-level-0-border: #d5dfe7;
+  --hm-future-bg: #f6f8fa;
+  --hm-future-border: #b7c4d0;
+  --hm-today-outline: var(--tinta);
+  --switch-track-bg: #0d3c40;
+  --switch-track-border: rgba(255, 255, 255, 0.72);
+  --switch-thumb-bg: #ffffff;
+  --switch-icon-active: #0f464a;
+  --switch-icon-inactive: #e4f0ef;
+  --switch-hover-bg: #0a3033;
+  --switch-active-bg: #08272a;
   --fuente-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI",
     system-ui, sans-serif;
   --fuente-texto: "Segoe UI Variable Text", "Segoe UI", system-ui,
@@ -16,6 +49,92 @@
   --radio-portada: 18px;
   --radio-panel: 12px;
   --radio-control: 8px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --lienzo: #111a21;
+  --hoja: #1a2630;
+  --input-fondo: #121c24;
+  --tinta: #e6edf3;
+  --tinta-suave: #a6b7c6;
+  --placeholder: #8e9fad;
+  --borde: #647c90;
+  --borde-sutil: #324656;
+  --primario: #114b50;
+  --primario-oscuro: #0b3538;
+  --primario-suave: #183d41;
+  --acento-texto: #82e2da;
+  --boton-fondo: #166a70;
+  --boton-hover: #1d7b82;
+  --boton-active: #105055;
+  --boton-borde: #4ca8a3;
+  --foco-borde: #6ad3ca;
+  --foco-halo: rgba(106, 211, 202, 0.35);
+  --error: #fecaca;
+  --error-fondo: #3f181c;
+  --weekly-goal-error-borde: #f87171;
+  --logro-tinta: #111a21;
+  --weekly-goal-input-bg: #121c24;
+  --weekly-goal-input-border: #7e9bb0;
+  --weekly-goal-save-bg: #e6edf3;
+  --weekly-goal-save-hover: #c8d6e3;
+  --hm-level-0: #202c36;
+  --hm-level-1: #174a4d;
+  --hm-level-2: #1d6568;
+  --hm-level-3: #248281;
+  --hm-level-4: #309e9b;
+  --hm-level-0-border: #485e70;
+  --hm-future-bg: #141e27;
+  --hm-future-border: #6b8195;
+  --hm-today-outline: #ffffff;
+  --switch-track-bg: #0a2e31;
+  --switch-track-border: #96bdbc;
+  --switch-thumb-bg: #e6edf3;
+  --switch-icon-active: #0b3538;
+  --switch-icon-inactive: #d9e6e6;
+  --switch-hover-bg: #072224;
+  --switch-active-bg: #051a1c;
+}
+
+[data-theme="dark"] .weekly-goal-input::placeholder {
+  color: var(--placeholder);
+}
+
+[data-theme="dark"] .weekly-goal-input[aria-invalid="true"] {
+  border-color: var(--weekly-goal-error-borde);
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.4);
+}
+
+[data-theme="dark"] .weekly-goal-trigger:active {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.8);
+}
+
+[data-theme="dark"] #weekly-goal-save:active {
+  background-color: #b5c6d6;
+  border-color: #b5c6d6;
+}
+
+[data-theme="dark"] #weekly-goal-cancel:active {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="dark"] #weekly-goal-remove:active {
+  background-color: rgba(248, 113, 113, 0.24);
+}
+
+[data-theme="dark"] .heatmap-cell:hover {
+  border-color: var(--foco-borde);
+}
+
+[data-theme="dark"] .heatmap-cell:active {
+  filter: brightness(1.18);
+}
+
+[data-theme="dark"] .boton-calendario:active {
+  background-color: rgba(130, 226, 218, 0.24);
 }
 
 *,
@@ -55,13 +174,115 @@ body {
   overflow: hidden;
 }
 
+.portada-cabecera {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.35rem;
+}
+
 .titulo {
+  min-width: 0;
   font-family: var(--fuente-display);
   font-size: clamp(1.65rem, 3.6vw, 2.25rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
-  margin-bottom: 1.35rem;
+  margin-bottom: 0;
+}
+
+.theme-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 40px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.theme-toggle-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 58px;
+  height: 32px;
+  padding: 0 3px;
+  background-color: var(--switch-track-bg);
+  border: 1px solid var(--switch-track-border);
+  border-radius: 999px;
+}
+
+.theme-toggle:hover .theme-toggle-track {
+  background-color: var(--switch-hover-bg);
+}
+
+.theme-toggle:active .theme-toggle-track {
+  background-color: var(--switch-active-bg);
+}
+
+.theme-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  background-color: var(--switch-thumb-bg);
+  border-radius: 50%;
+  transform: translateX(0);
+  pointer-events: none;
+}
+
+.theme-toggle-icon {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.theme-toggle-icon svg {
+  display: block;
+}
+
+.theme-toggle-sun {
+  color: var(--switch-icon-active);
+}
+
+.theme-toggle-moon {
+  color: var(--switch-icon-inactive);
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle-thumb,
+[data-theme="dark"] .theme-toggle .theme-toggle-thumb {
+  transform: translateX(26px);
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle-sun,
+[data-theme="dark"] .theme-toggle .theme-toggle-sun {
+  color: var(--switch-icon-inactive);
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle-moon,
+[data-theme="dark"] .theme-toggle .theme-toggle-moon {
+  color: var(--switch-icon-active);
 }
 
 .rachas-grid {
@@ -254,7 +475,7 @@ body {
 }
 
 .weekly-goal-progress.is-achieved .weekly-goal-status {
-  color: var(--tinta);
+  color: var(--logro-tinta);
   background-color: #f5c451;
   font-weight: 700;
   line-height: 1.35;
@@ -295,8 +516,8 @@ body {
   font-size: 0.92rem;
   font-variant-numeric: tabular-nums;
   color: var(--tinta);
-  background-color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.65);
+  background-color: var(--weekly-goal-input-bg);
+  border: 1px solid var(--weekly-goal-input-border);
   border-radius: var(--radio-control);
 }
 
@@ -346,13 +567,13 @@ body {
 
 #weekly-goal-save {
   color: var(--primario-oscuro);
-  background-color: #ffffff;
-  border: 1px solid #ffffff;
+  background-color: var(--weekly-goal-save-bg);
+  border: 1px solid var(--weekly-goal-save-bg);
 }
 
 #weekly-goal-save:hover {
-  background-color: var(--primario-suave);
-  border-color: var(--primario-suave);
+  background-color: var(--weekly-goal-save-hover);
+  border-color: var(--weekly-goal-save-hover);
 }
 
 #weekly-goal-cancel {
@@ -382,7 +603,7 @@ body {
   line-height: 1.4;
   color: var(--error);
   background-color: var(--error-fondo);
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--weekly-goal-error-borde);
   border-radius: 4px;
   padding: 0.5rem 0.7rem;
   overflow-wrap: anywhere;
@@ -393,13 +614,8 @@ body {
   --cell-size: 19px;
   --cell-gap: 3px;
   --weekday-width: 16px;
-  --hm-level-0: #e4eaef;
-  --hm-level-1: #bdd8d6;
-  --hm-level-2: #6ea8a5;
-  --hm-level-3: #2a7d7e;
-  --hm-level-4: #0f464a;
   background-color: var(--hoja);
-  border: 1px solid var(--borde);
+  border: 1px solid var(--borde-sutil);
   border-radius: var(--radio-panel);
   padding: 1.25rem 1.25rem;
   min-width: 0;
@@ -506,7 +722,7 @@ body {
 
 .heatmap-level-0 {
   background-color: var(--hm-level-0);
-  border-color: #d5dfe7;
+  border-color: var(--hm-level-0-border);
 }
 
 .heatmap-level-1 {
@@ -526,19 +742,19 @@ body {
 }
 
 .heatmap-cell-future {
-  background-color: #f6f8fa;
-  border: 1px dashed #b7c4d0;
+  background-color: var(--hm-future-bg);
+  border: 1px dashed var(--hm-future-border);
 }
 
 .heatmap-cell-today {
-  outline: 2px solid var(--tinta);
+  outline: 2px solid var(--hm-today-outline);
   outline-offset: 1px;
 }
 
 .heatmap-legend {
   margin-top: 0.9rem;
   padding-top: 0.8rem;
-  border-top: 1px solid var(--borde);
+  border-top: 1px solid var(--borde-sutil);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -603,7 +819,7 @@ body {
 
 .panel-formulario {
   background-color: var(--hoja);
-  border: 1px solid var(--borde);
+  border: 1px solid var(--borde-sutil);
   border-radius: var(--radio-panel);
   padding: 1.35rem;
 }
@@ -633,20 +849,20 @@ body {
   font: inherit;
   font-size: 1rem;
   color: var(--tinta);
-  background-color: var(--hoja);
+  background-color: var(--input-fondo);
   border: 1px solid var(--borde);
   border-radius: var(--radio-control);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .campo input::placeholder {
-  color: #748495;
+  color: var(--placeholder);
 }
 
 .campo input:focus-visible {
   outline: none;
-  border-color: var(--primario);
-  box-shadow: 0 0 0 3px rgba(21, 94, 99, 0.2);
+  border-color: var(--foco-borde);
+  box-shadow: 0 0 0 3px var(--foco-halo);
 }
 
 .selector-fecha {
@@ -673,7 +889,7 @@ body {
   border: none;
   border-radius: 6px;
   background-color: transparent;
-  color: var(--primario);
+  color: var(--acento-texto);
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
@@ -683,7 +899,7 @@ body {
 }
 
 .boton-calendario:focus-visible {
-  outline: 2px solid var(--primario);
+  outline: 2px solid var(--foco-borde);
   outline-offset: 1px;
 }
 
@@ -702,7 +918,7 @@ body {
   font-weight: 500;
   color: var(--error);
   background-color: var(--error-fondo);
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--weekly-goal-error-borde);
   border-radius: 4px;
   padding: 0.55rem 0.75rem;
 }
@@ -715,15 +931,19 @@ body {
   font-size: 1rem;
   font-weight: 600;
   color: #ffffff;
-  background-color: var(--primario);
-  border: none;
+  background-color: var(--boton-fondo);
+  border: 1px solid var(--boton-borde);
   border-radius: var(--radio-control);
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .boton:hover {
-  background-color: var(--primario-oscuro);
+  background-color: var(--boton-hover);
+}
+
+.boton:active {
+  background-color: var(--boton-active);
 }
 
 .boton:focus-visible {
@@ -739,14 +959,14 @@ body {
 .estado-vacio {
   max-width: 44ch;
   padding: 1.25rem 0;
-  border-top: 1px solid var(--borde);
+  border-top: 1px solid var(--borde-sutil);
   color: var(--tinta-suave);
   font-size: 0.98rem;
 }
 
 .lista-sesiones {
   list-style: none;
-  border-top: 1px solid var(--borde);
+  border-top: 1px solid var(--borde-sutil);
 }
 
 .sesion-item {
@@ -755,7 +975,7 @@ body {
   align-items: center;
   gap: 1rem;
   padding: 0.95rem 0.25rem;
-  border-bottom: 1px solid var(--borde);
+  border-bottom: 1px solid var(--borde-sutil);
 }
 
 .sesion-info {
@@ -782,7 +1002,7 @@ body {
   font-size: 0.95rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--primario);
+  color: var(--acento-texto);
   background-color: var(--primario-suave);
   padding: 0.3rem 0.7rem;
   border-radius: 999px;
@@ -829,6 +1049,47 @@ body {
   .panel-formulario {
     position: sticky;
     top: 1.5rem;
+  }
+}
+
+html.theme-transition body,
+html.theme-transition .portada,
+html.theme-transition .resumenes-fila,
+html.theme-transition .panel-heatmap,
+html.theme-transition .panel-formulario,
+html.theme-transition .heatmap-cell,
+html.theme-transition .heatmap-swatch,
+html.theme-transition .campo input,
+html.theme-transition .boton,
+html.theme-transition .boton-calendario,
+html.theme-transition .sesion-minutos,
+html.theme-transition .mensaje-error,
+html.theme-transition .weekly-goal-error,
+html.theme-transition .weekly-goal-input,
+html.theme-transition .theme-toggle-track {
+  transition: background-color 150ms ease, color 150ms ease,
+    border-color 150ms ease, outline-color 150ms ease;
+}
+
+html.theme-transition .theme-toggle-thumb {
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+@media (forced-colors: active) {
+  .theme-toggle-track {
+    border: 2px solid ButtonText;
+  }
+
+  .theme-toggle-thumb {
+    background-color: Highlight;
+  }
+
+  .heatmap-cell-future {
+    border-style: dashed;
+  }
+
+  .heatmap-cell-today {
+    outline: 2px solid Highlight;
   }
 }
 
