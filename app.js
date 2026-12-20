@@ -70,6 +70,108 @@ const TOPIC_SPANISH_COLLATOR = new Intl.Collator("es", {
   sensitivity: "base",
   usage: "sort",
 });
+const TIMER_STORAGE_KEY = "diario-estudio-temporizador";
+const TIMER_STORAGE_VERSION = 1;
+const TIMER_DEFAULT_MODE = "pomodoro";
+const TIMER_DEFAULT_TITLE = "Diario de Estudio";
+const TIMER_MIN_SAVE_SECONDS = 30;
+// Strictly the stopwatch max duration (never calendar-day milliseconds).
+const MAX_STOPWATCH_SECONDS = 24 * 3600;
+const MAX_STOPWATCH_MS = MAX_STOPWATCH_SECONDS * 1000;
+const MAX_TIMER_MINUTES = 1440;
+const TIMER_DEFAULT_SETTINGS = {
+  studyMinutes: 25,
+  includeBreaks: true,
+  shortBreakMinutes: 5,
+  longBreakMinutes: 15,
+  roundsBeforeLongBreak: 4,
+};
+const TIMER_PRESETS = [
+  {
+    id: "25-5",
+    label: "25 / 5",
+    studyMinutes: 25,
+    shortBreakMinutes: 5,
+    longBreakMinutes: 15,
+    roundsBeforeLongBreak: 4,
+    includeBreaks: true,
+  },
+  {
+    id: "50-10",
+    label: "50 / 10",
+    studyMinutes: 50,
+    shortBreakMinutes: 10,
+    longBreakMinutes: 20,
+    roundsBeforeLongBreak: 4,
+    includeBreaks: true,
+  },
+  {
+    id: "15-3",
+    label: "15 / 3",
+    studyMinutes: 15,
+    shortBreakMinutes: 3,
+    longBreakMinutes: 10,
+    roundsBeforeLongBreak: 4,
+    includeBreaks: true,
+  },
+];
+const TIMER_LIMITS = {
+  studyMinutes: { min: 1, max: 180 },
+  shortBreakMinutes: { min: 1, max: 60 },
+  longBreakMinutes: { min: 1, max: 60 },
+  roundsBeforeLongBreak: { min: 1, max: 12 },
+};
+const TIMER_SETTING_ERRORS = {
+  studyMinutes:
+    "La duración de estudio debe ser un entero entre 1 y 180 minutos.",
+  shortBreakMinutes:
+    "El descanso corto debe ser un entero entre 1 y 60 minutos.",
+  longBreakMinutes:
+    "El descanso largo debe ser un entero entre 1 y 60 minutos.",
+  roundsBeforeLongBreak: "Las rondas deben ser un entero entre 1 y 12.",
+};
+const TIMER_DISCARDED_SHORT_TEXT = "Tiempo menor de 30 s: sesión descartada.";
+const TIMER_QUEUED_SETTINGS_TEXT = "Cambios aplicados al próximo bloque.";
+const TIMER_CAP_REACHED_TEXT =
+  "Se alcanzó el límite máximo de 24 h (1440 min). Pulsa Detener y usar para pasarlo al formulario o Reiniciar para descartar.";
+const TIMER_CONFIRM_SWITCH_MODE_TEXT =
+  "Hay un temporizador activo o pendiente. ¿Cambiar de modo y descartar el estado actual?";
+const TIMER_CONFIRM_RESET_TEXT = "¿Reiniciar y descartar el tiempo actual?";
+const TIMER_AUDIO_BLOCKED_TEXT =
+  "El navegador bloqueó el sonido automático. Pulsa en la página para activarlo.";
+const TIMER_NOTIFICATION_UNAVAILABLE_TEXT =
+  "Las notificaciones del navegador no están disponibles en este entorno o al abrir la página como archivo local. Seguirás viendo el aviso visual, el título de la pestaña y el sonido si lo activas.";
+const TIMER_NOTIFICATION_DENIED_TEXT =
+  "Permiso de notificaciones denegado. Puedes activarlo en la configuración del navegador.";
+const TIMER_NOTIFICATION_DISMISSED_TEXT =
+  "No se concedió permiso para las notificaciones.";
+const TIMER_STORAGE_WRITE_ERROR_TEXT =
+  "No se pudo guardar el estado del temporizador en este navegador; funcionará mientras la pestaña esté abierta.";
+const SESSION_SAVE_DEGRADED_ERROR =
+  "No se pudieron leer las sesiones guardadas. El guardado está desactivado para proteger tus datos.";
+const FORM_DATE_OR_MINUTES_ERRORS = [
+  SESSION_DATE_EMPTY_ERROR,
+  SESSION_DATE_INVALID_ERROR,
+  SESSION_DATE_MIN_YEAR_ERROR,
+  SESSION_DATE_FUTURE_ERROR,
+  SESSION_MINUTES_INVALID_ERROR,
+  "Introduce un número de minutos mayor que 0.",
+];
+const TIMER_VALID_MODES = new Set(["pomodoro", "stopwatch"]);
+const TIMER_VALID_PHASES = new Set(["study", "short_break", "long_break"]);
+const TIMER_VALID_STATUSES = new Set([
+  "idle",
+  "running",
+  "paused",
+  "break_ready",
+  "limit_reached",
+]);
+const TIMER_VALID_PENDING_NOTICES = new Set([
+  "study_finished",
+  "break_finished",
+  "limit_reached",
+]);
+const TIMER_MAX_PENDING_NOTICE_LENGTH = 300;
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -1716,6 +1818,894 @@ function formatFilterChangeAnnouncement(mode, displayName, count) {
   return `Filtro quitado. Mostrando todas las sesiones (${formatSessionCountSpanish(count)}).`;
 }
 
+// --- Temporizador de estudio y Pomodoro (funciones puras) ---
+
+/**
+ * Returns a fresh default timer state with an independent copy of default settings.
+ */
+function createDefaultTimerState() {
+  return {
+    version: TIMER_STORAGE_VERSION,
+    mode: TIMER_DEFAULT_MODE,
+    phase: "study",
+    round: 1,
+    status: "idle",
+    settings: { ...TIMER_DEFAULT_SETTINGS },
+    queuedSettings: null,
+    soundEnabled: false,
+    notificationsEnabled: false,
+    accumulatedMs: 0,
+    startedAtMs: null,
+    targetDurationMs: TIMER_DEFAULT_SETTINGS.studyMinutes * 60000,
+    pendingNotice: null,
+    pendingNoticeText: "",
+    alertFired: false,
+    unsavedTransferMinutes: null,
+  };
+}
+
+/**
+ * Validates one numeric timer setting field strictly as an integer within TIMER_LIMITS.
+ * Trims surrounding spaces and normalizes leading zeros while rejecting decimals,
+ * signs, scientific notation, empty text, and out-of-range values.
+ */
+function parseTimerSettingField(fieldKey, rawValue) {
+  if (!Object.prototype.hasOwnProperty.call(TIMER_LIMITS, fieldKey)) {
+    return { ok: false, value: null, error: "" };
+  }
+
+  const limits = TIMER_LIMITS[fieldKey];
+  const errorMessage = TIMER_SETTING_ERRORS[fieldKey];
+  if (typeof rawValue !== "string") {
+    return { ok: false, value: null, error: errorMessage };
+  }
+
+  const trimmed = rawValue.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, value: null, error: errorMessage };
+  }
+
+  const normalizedDigits = trimmed.replace(/^0+/, "");
+  if (!normalizedDigits) {
+    return { ok: false, value: null, error: errorMessage };
+  }
+
+  const value = Number(normalizedDigits);
+  if (
+    !Number.isSafeInteger(value) ||
+    value < limits.min ||
+    value > limits.max
+  ) {
+    return { ok: false, value: null, error: errorMessage };
+  }
+
+  return { ok: true, value, error: "" };
+}
+
+/**
+ * Returns the active preset id only when all four numeric settings match exactly
+ * and includeBreaks is strictly true.
+ */
+function getActiveTimerPresetId(settings) {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    return null;
+  }
+  if (settings.includeBreaks !== true) {
+    return null;
+  }
+
+  for (const preset of TIMER_PRESETS) {
+    if (
+      settings.studyMinutes === preset.studyMinutes &&
+      settings.shortBreakMinutes === preset.shortBreakMinutes &&
+      settings.longBreakMinutes === preset.longBreakMinutes &&
+      settings.roundsBeforeLongBreak === preset.roundsBeforeLongBreak
+    ) {
+      return preset.id;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Sanitizes timer settings field by field, falling back to TIMER_DEFAULT_SETTINGS
+ * only for missing or invalid properties.
+ */
+function sanitizeTimerSettings(rawSettings) {
+  if (
+    !rawSettings ||
+    typeof rawSettings !== "object" ||
+    Array.isArray(rawSettings)
+  ) {
+    return { ...TIMER_DEFAULT_SETTINGS };
+  }
+
+  const sanitized = { ...TIMER_DEFAULT_SETTINGS };
+  for (const fieldKey of Object.keys(TIMER_LIMITS)) {
+    const rawValue = rawSettings[fieldKey];
+    const limits = TIMER_LIMITS[fieldKey];
+    if (
+      typeof rawValue === "number" &&
+      Number.isInteger(rawValue) &&
+      rawValue >= limits.min &&
+      rawValue <= limits.max
+    ) {
+      sanitized[fieldKey] = rawValue;
+    }
+  }
+
+  if (typeof rawSettings.includeBreaks === "boolean") {
+    sanitized.includeBreaks = rawSettings.includeBreaks;
+  }
+
+  return sanitized;
+}
+
+/**
+ * Returns the configured duration in milliseconds for the given mode, phase, and settings.
+ */
+function getTimerPhaseDurationMs(mode, phase, settings) {
+  if (mode === "stopwatch") {
+    return MAX_STOPWATCH_MS;
+  }
+  if (phase === "short_break") {
+    return settings.shortBreakMinutes * 60000;
+  }
+  if (phase === "long_break") {
+    return settings.longBreakMinutes * 60000;
+  }
+  return settings.studyMinutes * 60000;
+}
+
+/**
+ * Returns the maximum valid duration in milliseconds allowed for a Pomodoro phase.
+ */
+function getTimerPhaseMaxMs(phase) {
+  if (phase === "short_break") {
+    return TIMER_LIMITS.shortBreakMinutes.max * 60000;
+  }
+  if (phase === "long_break") {
+    return TIMER_LIMITS.longBreakMinutes.max * 60000;
+  }
+  return TIMER_LIMITS.studyMinutes.max * 60000;
+}
+
+/**
+ * Sanitizes persisted timer state field by field and corrects impossible combinations
+ * without throwing exceptions on corrupted or manipulated input.
+ */
+function sanitizeTimerState(rawState) {
+  const defaults = createDefaultTimerState();
+  if (!rawState || typeof rawState !== "object" || Array.isArray(rawState)) {
+    return defaults;
+  }
+
+  const mode = TIMER_VALID_MODES.has(rawState.mode)
+    ? rawState.mode
+    : defaults.mode;
+  let phase =
+    mode === "stopwatch"
+      ? "study"
+      : TIMER_VALID_PHASES.has(rawState.phase)
+        ? rawState.phase
+        : "study";
+  const settings = sanitizeTimerSettings(rawState.settings);
+  const queuedSettings =
+    rawState.queuedSettings &&
+    typeof rawState.queuedSettings === "object" &&
+    !Array.isArray(rawState.queuedSettings)
+      ? sanitizeTimerSettings(rawState.queuedSettings)
+      : null;
+
+  const round =
+    typeof rawState.round === "number" &&
+    Number.isInteger(rawState.round) &&
+    rawState.round >= 1 &&
+    rawState.round <= TIMER_LIMITS.roundsBeforeLongBreak.max
+      ? rawState.round
+      : 1;
+
+  let status = TIMER_VALID_STATUSES.has(rawState.status)
+    ? rawState.status
+    : "idle";
+
+  if (mode === "stopwatch" && status === "break_ready") {
+    status = "idle";
+  } else if (mode === "pomodoro" && status === "limit_reached") {
+    status = "idle";
+  } else if (
+    mode === "pomodoro" &&
+    status === "break_ready" &&
+    phase === "study"
+  ) {
+    status = "idle";
+  }
+
+  if (mode === "pomodoro" && status === "idle" && phase !== "study") {
+    phase = "study";
+  }
+
+  const soundEnabled =
+    typeof rawState.soundEnabled === "boolean" ? rawState.soundEnabled : false;
+  const notificationsEnabled =
+    typeof rawState.notificationsEnabled === "boolean"
+      ? rawState.notificationsEnabled
+      : false;
+
+  let accumulatedMs =
+    typeof rawState.accumulatedMs === "number" &&
+    Number.isFinite(rawState.accumulatedMs) &&
+    rawState.accumulatedMs >= 0
+      ? Math.min(rawState.accumulatedMs, MAX_STOPWATCH_MS)
+      : 0;
+
+  let startedAtMs =
+    typeof rawState.startedAtMs === "number" &&
+    Number.isFinite(rawState.startedAtMs) &&
+    rawState.startedAtMs >= 0
+      ? rawState.startedAtMs
+      : null;
+
+  if (status === "running" && startedAtMs === null) {
+    status = accumulatedMs > 0 ? "paused" : "idle";
+  }
+
+  if (status !== "running") {
+    startedAtMs = null;
+  }
+
+  if (status === "idle" || status === "break_ready") {
+    accumulatedMs = 0;
+  } else if (status === "limit_reached") {
+    accumulatedMs = MAX_STOPWATCH_MS;
+  }
+
+  const fallbackTargetDurationMs = getTimerPhaseDurationMs(
+    mode,
+    phase,
+    settings
+  );
+  let targetDurationMs = fallbackTargetDurationMs;
+  if (
+    mode === "pomodoro" &&
+    (status === "running" || status === "paused") &&
+    typeof rawState.targetDurationMs === "number" &&
+    Number.isFinite(rawState.targetDurationMs) &&
+    rawState.targetDurationMs >= 60000 &&
+    rawState.targetDurationMs <= getTimerPhaseMaxMs(phase)
+  ) {
+    targetDurationMs = rawState.targetDurationMs;
+  }
+
+  const pendingNotice = TIMER_VALID_PENDING_NOTICES.has(rawState.pendingNotice)
+    ? rawState.pendingNotice
+    : null;
+  const pendingNoticeText =
+    pendingNotice !== null && typeof rawState.pendingNoticeText === "string"
+      ? rawState.pendingNoticeText.slice(0, TIMER_MAX_PENDING_NOTICE_LENGTH)
+      : "";
+  const alertFired =
+    typeof rawState.alertFired === "boolean" ? rawState.alertFired : false;
+  const unsavedTransferMinutes =
+    typeof rawState.unsavedTransferMinutes === "number" &&
+    Number.isInteger(rawState.unsavedTransferMinutes) &&
+    rawState.unsavedTransferMinutes >= 1 &&
+    rawState.unsavedTransferMinutes <= MAX_TIMER_MINUTES
+      ? rawState.unsavedTransferMinutes
+      : null;
+
+  return {
+    version: TIMER_STORAGE_VERSION,
+    mode,
+    phase,
+    round,
+    status,
+    settings,
+    queuedSettings,
+    soundEnabled,
+    notificationsEnabled,
+    accumulatedMs,
+    startedAtMs,
+    targetDurationMs,
+    pendingNotice,
+    pendingNoticeText,
+    alertFired,
+    unsavedTransferMinutes,
+  };
+}
+
+/**
+ * Computes real elapsed milliseconds from accumulated segments plus the active segment.
+ * Clamps negative deltas to 0 if the system clock moves backwards.
+ */
+function computeElapsedMs(state, nowMs) {
+  if (!state || typeof state !== "object") {
+    return 0;
+  }
+  if (state.status === "limit_reached") {
+    return MAX_STOPWATCH_MS;
+  }
+
+  const base =
+    typeof state.accumulatedMs === "number" &&
+    Number.isFinite(state.accumulatedMs) &&
+    state.accumulatedMs >= 0
+      ? state.accumulatedMs
+      : 0;
+
+  if (
+    state.status === "running" &&
+    typeof state.startedAtMs === "number" &&
+    Number.isFinite(state.startedAtMs) &&
+    typeof nowMs === "number" &&
+    Number.isFinite(nowMs)
+  ) {
+    const segment = Math.max(0, nowMs - state.startedAtMs);
+    return base + segment;
+  }
+
+  return base;
+}
+
+/**
+ * Returns milliseconds to display: capped elapsed time in stopwatch mode,
+ * or remaining time floored at 0 in Pomodoro mode.
+ */
+function getTimerDisplayMs(state, nowMs) {
+  if (!state || typeof state !== "object") {
+    return 0;
+  }
+
+  const elapsedMs = computeElapsedMs(state, nowMs);
+  if (state.mode === "stopwatch") {
+    return Math.min(MAX_STOPWATCH_MS, elapsedMs);
+  }
+
+  const target =
+    typeof state.targetDurationMs === "number" &&
+    Number.isFinite(state.targetDurationMs) &&
+    state.targetDurationMs >= 0
+      ? state.targetDurationMs
+      : 0;
+  return Math.max(0, target - elapsedMs);
+}
+
+/**
+ * Formats non-negative seconds as MM:SS under 1 hour and H:MM:SS from 1 hour upward.
+ */
+function formatTimerClock(totalSeconds) {
+  const safeSeconds =
+    typeof totalSeconds === "number" &&
+    Number.isFinite(totalSeconds) &&
+    totalSeconds > 0
+      ? Math.floor(totalSeconds)
+      : 0;
+
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+/**
+ * Converts timer display milliseconds into displayed integer seconds:
+ * floored for stopwatch count-up, ceiled for Pomodoro countdown so 00:00 appears only at 0.
+ */
+function getDisplaySecondsForTimer(state, nowMs) {
+  const displayMs = getTimerDisplayMs(state, nowMs);
+  if (state && state.mode === "stopwatch") {
+    return Math.floor(displayMs / 1000);
+  }
+  return Math.ceil(displayMs / 1000);
+}
+
+/**
+ * Truncates elapsed milliseconds to whole seconds, discards durations under 30 s,
+ * rounds half-up to the nearest minute, and caps at MAX_TIMER_MINUTES (1440 min).
+ */
+function calculateSessionMinutesFromElapsedMs(elapsedMs) {
+  const safeMs =
+    typeof elapsedMs === "number" && Number.isFinite(elapsedMs) && elapsedMs > 0
+      ? elapsedMs
+      : 0;
+  const wholeSeconds = Math.floor(safeMs / 1000);
+
+  if (wholeSeconds < TIMER_MIN_SAVE_SECONDS) {
+    return { discarded: true, wholeSeconds, minutes: 0 };
+  }
+
+  const rounded = Math.floor((wholeSeconds + 30) / 60);
+  const minutes = Math.min(MAX_TIMER_MINUTES, rounded);
+  return { discarded: false, wholeSeconds, minutes };
+}
+
+/**
+ * Converts a timestamp in milliseconds to the local "YYYY-MM-DD" calendar date.
+ */
+function getLocalIsoDateFromTimestamp(timestampMs) {
+  return obtenerFechaLocal(new Date(timestampMs));
+}
+
+/**
+ * Advances the Pomodoro cycle after finishing a study block or finishing/skipping a break.
+ * Triggers a long break whenever round >= roundsBeforeLongBreak (including lowered limits or 1).
+ */
+function advancePomodoroCycle(phase, round, settings) {
+  const safeSettings = sanitizeTimerSettings(settings);
+  const safeRound =
+    typeof round === "number" && Number.isInteger(round) && round >= 1
+      ? round
+      : 1;
+
+  if (phase === "study") {
+    if (safeSettings.includeBreaks) {
+      if (safeRound >= safeSettings.roundsBeforeLongBreak) {
+        return {
+          phase: "long_break",
+          round: safeRound,
+          status: "break_ready",
+          targetDurationMs: safeSettings.longBreakMinutes * 60000,
+        };
+      }
+      return {
+        phase: "short_break",
+        round: safeRound,
+        status: "break_ready",
+        targetDurationMs: safeSettings.shortBreakMinutes * 60000,
+      };
+    }
+
+    const nextRound =
+      safeRound >= safeSettings.roundsBeforeLongBreak ? 1 : safeRound + 1;
+    return {
+      phase: "study",
+      round: nextRound,
+      status: "idle",
+      targetDurationMs: safeSettings.studyMinutes * 60000,
+    };
+  }
+
+  if (phase === "short_break") {
+    return {
+      phase: "study",
+      round: safeRound + 1,
+      status: "idle",
+      targetDurationMs: safeSettings.studyMinutes * 60000,
+    };
+  }
+
+  return {
+    phase: "study",
+    round: 1,
+    status: "idle",
+    targetDurationMs: safeSettings.studyMinutes * 60000,
+  };
+}
+
+/**
+ * Applies valid timer settings immediately when idle or break_ready,
+ * or queues them for the next block while running, paused, or limit_reached.
+ */
+function applyTimerSettingsChange(state, nextSettings) {
+  const safeSettings = sanitizeTimerSettings(nextSettings);
+
+  if (
+    state.status === "running" ||
+    state.status === "paused" ||
+    state.status === "limit_reached"
+  ) {
+    return {
+      nextState: {
+        ...state,
+        settings: { ...state.settings },
+        queuedSettings: safeSettings,
+      },
+      queuedNotice: true,
+    };
+  }
+
+  if (state.status === "break_ready") {
+    if (!safeSettings.includeBreaks) {
+      const advanced = advancePomodoroCycle(
+        state.phase,
+        state.round,
+        safeSettings
+      );
+      return {
+        nextState: {
+          ...state,
+          ...advanced,
+          settings: safeSettings,
+          queuedSettings: null,
+          accumulatedMs: 0,
+          startedAtMs: null,
+        },
+        queuedNotice: false,
+      };
+    }
+
+    return {
+      nextState: {
+        ...state,
+        settings: safeSettings,
+        queuedSettings: null,
+        targetDurationMs: getTimerPhaseDurationMs(
+          "pomodoro",
+          state.phase,
+          safeSettings
+        ),
+      },
+      queuedNotice: false,
+    };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      settings: safeSettings,
+      queuedSettings: null,
+      targetDurationMs:
+        state.mode === "pomodoro"
+          ? getTimerPhaseDurationMs("pomodoro", state.phase, safeSettings)
+          : MAX_STOPWATCH_MS,
+    },
+    queuedNotice: false,
+  };
+}
+
+/**
+ * Returns true only when errorText matches a form date or minutes validation error.
+ */
+function isFormDateOrMinutesError(errorText) {
+  return (
+    typeof errorText === "string" &&
+    FORM_DATE_OR_MINUTES_ERRORS.includes(errorText)
+  );
+}
+
+/**
+ * Returns true when state represents an active Pomodoro break phase.
+ */
+function isTimerBreakPhase(state) {
+  return (
+    Boolean(state) &&
+    state.mode === "pomodoro" &&
+    (state.phase === "short_break" || state.phase === "long_break")
+  );
+}
+
+/**
+ * Returns the exact Spanish collapsed toggle label summarizing timer state.
+ */
+function getTimerCollapsedLabel(state, nowMs) {
+  if (!state || typeof state !== "object") {
+    return "Usar temporizador";
+  }
+
+  const isBreak = isTimerBreakPhase(state);
+  if (state.status === "running") {
+    const clock = formatTimerClock(getDisplaySecondsForTimer(state, nowMs));
+    return isBreak ? `Descanso · ${clock}` : `Temporizador · ${clock}`;
+  }
+  if (state.status === "paused") {
+    const clock = formatTimerClock(getDisplaySecondsForTimer(state, nowMs));
+    return isBreak
+      ? `Descanso · ${clock} (pausa)`
+      : `Temporizador · ${clock} (pausa)`;
+  }
+  if (state.pendingNotice === "study_finished") {
+    return "Temporizador · Estudio terminado";
+  }
+  if (state.pendingNotice === "break_finished") {
+    return "Temporizador · Descanso terminado";
+  }
+  if (
+    state.pendingNotice === "limit_reached" ||
+    state.status === "limit_reached"
+  ) {
+    return "Temporizador · Límite 24 h";
+  }
+
+  return "Usar temporizador";
+}
+
+/**
+ * Returns the browser tab title using strict priority:
+ * running/paused block > unacknowledged completion notice > default app title.
+ */
+function getTimerDocumentTitle(state, nowMs) {
+  if (!state || typeof state !== "object") {
+    return TIMER_DEFAULT_TITLE;
+  }
+
+  const isBreak = isTimerBreakPhase(state);
+  if (state.status === "running") {
+    const clock = formatTimerClock(getDisplaySecondsForTimer(state, nowMs));
+    return isBreak
+      ? `Descanso ${clock} · ${TIMER_DEFAULT_TITLE}`
+      : `${clock} · ${TIMER_DEFAULT_TITLE}`;
+  }
+  if (state.status === "paused") {
+    const clock = formatTimerClock(getDisplaySecondsForTimer(state, nowMs));
+    return isBreak
+      ? `Pausa descanso ${clock} · ${TIMER_DEFAULT_TITLE}`
+      : `Pausa ${clock} · ${TIMER_DEFAULT_TITLE}`;
+  }
+  if (state.pendingNotice === "study_finished") {
+    return `¡Terminado! · ${TIMER_DEFAULT_TITLE}`;
+  }
+  if (state.pendingNotice === "break_finished") {
+    return `¡Descanso terminado! · ${TIMER_DEFAULT_TITLE}`;
+  }
+  if (
+    state.pendingNotice === "limit_reached" ||
+    state.status === "limit_reached"
+  ) {
+    return `Límite 24 h · ${TIMER_DEFAULT_TITLE}`;
+  }
+
+  return TIMER_DEFAULT_TITLE;
+}
+
+/**
+ * Formats the exact Spanish completion notice for live and reload transitions.
+ */
+function formatTimerCompletionNotice({
+  kind,
+  minutes,
+  previousMinutes,
+  fromReload = false,
+} = {}) {
+  const hasPrevious =
+    typeof previousMinutes === "number" &&
+    Number.isFinite(previousMinutes) &&
+    previousMinutes > 0;
+
+  if (kind === "study_finished") {
+    if (fromReload) {
+      return hasPrevious
+        ? `Bloque de estudio terminado mientras la página estaba cerrada. Se reemplazaron los ${previousMinutes} min sin guardar por ${minutes} min en el formulario.`
+        : `Bloque de estudio terminado mientras la página estaba cerrada. Se pasaron ${minutes} min al formulario.`;
+    }
+    return hasPrevious
+      ? `Bloque de estudio terminado. Se reemplazaron los ${previousMinutes} min sin guardar por ${minutes} min en el formulario. Revisa y pulsa Guardar sesión.`
+      : `Bloque de estudio terminado. Se pasaron ${minutes} min al formulario. Revisa y pulsa Guardar sesión.`;
+  }
+
+  if (kind === "break_finished") {
+    return fromReload
+      ? "Descanso terminado mientras la página estaba cerrada."
+      : "Descanso terminado. ¿Listo para estudiar?";
+  }
+
+  if (kind === "limit_reached") {
+    return TIMER_CAP_REACHED_TEXT;
+  }
+
+  return "";
+}
+
+/**
+ * Resolves whether a running timer has reached its target duration at nowMs.
+ * Pomodoro study blocks always transfer their configured targetDurationMs (never elapsedMs)
+ * and record the local calendar date of the actual completion instant.
+ */
+function resolveTimerCompletion(state, nowMs, options = {}) {
+  const fromReload = Boolean(options && options.fromReload);
+  const noCompletion = {
+    completed: false,
+    nextState: state,
+    transfer: null,
+    noticeKind: null,
+    noticeText: "",
+  };
+
+  if (!state || typeof state !== "object" || state.status !== "running") {
+    return noCompletion;
+  }
+
+  const elapsedMs = computeElapsedMs(state, nowMs);
+
+  if (state.mode === "stopwatch") {
+    if (elapsedMs < MAX_STOPWATCH_MS) {
+      return noCompletion;
+    }
+
+    const noticeText = formatTimerCompletionNotice({
+      kind: "limit_reached",
+      fromReload,
+    });
+    return {
+      completed: true,
+      nextState: {
+        ...state,
+        status: "limit_reached",
+        accumulatedMs: MAX_STOPWATCH_MS,
+        startedAtMs: null,
+        targetDurationMs: MAX_STOPWATCH_MS,
+        pendingNotice: "limit_reached",
+        pendingNoticeText: noticeText,
+        alertFired: fromReload ? true : false,
+      },
+      transfer: null,
+      noticeKind: "limit_reached",
+      noticeText,
+    };
+  }
+
+  const currentSettings = sanitizeTimerSettings(state.settings);
+  const targetDurationMs =
+    typeof state.targetDurationMs === "number" &&
+    Number.isFinite(state.targetDurationMs) &&
+    state.targetDurationMs > 0
+      ? state.targetDurationMs
+      : getTimerPhaseDurationMs("pomodoro", state.phase, currentSettings);
+
+  if (elapsedMs < targetDurationMs) {
+    return noCompletion;
+  }
+
+  const baseAccumulatedMs =
+    typeof state.accumulatedMs === "number" &&
+    Number.isFinite(state.accumulatedMs) &&
+    state.accumulatedMs >= 0
+      ? state.accumulatedMs
+      : 0;
+  const remainingAtStartMs = Math.max(0, targetDurationMs - baseAccumulatedMs);
+  const completedAtMs =
+    typeof state.startedAtMs === "number" && Number.isFinite(state.startedAtMs)
+      ? state.startedAtMs + remainingAtStartMs
+      : nowMs;
+  const completionIsoDate = getLocalIsoDateFromTimestamp(completedAtMs);
+  const nextSettings = state.queuedSettings
+    ? sanitizeTimerSettings(state.queuedSettings)
+    : currentSettings;
+
+  if (state.phase === "study") {
+    const minutes = Math.min(
+      MAX_TIMER_MINUTES,
+      Math.max(1, Math.floor((Math.floor(targetDurationMs / 1000) + 30) / 60))
+    );
+    const previousMinutes =
+      typeof state.unsavedTransferMinutes === "number" &&
+      Number.isInteger(state.unsavedTransferMinutes) &&
+      state.unsavedTransferMinutes >= 1
+        ? state.unsavedTransferMinutes
+        : null;
+    const advance = advancePomodoroCycle("study", state.round, nextSettings);
+    const noticeText = formatTimerCompletionNotice({
+      kind: "study_finished",
+      minutes,
+      previousMinutes,
+      fromReload,
+    });
+
+    return {
+      completed: true,
+      nextState: {
+        ...state,
+        ...advance,
+        settings: nextSettings,
+        queuedSettings: null,
+        accumulatedMs: 0,
+        startedAtMs: null,
+        pendingNotice: "study_finished",
+        pendingNoticeText: noticeText,
+        alertFired: fromReload ? true : false,
+        unsavedTransferMinutes: minutes,
+      },
+      transfer: {
+        minutes,
+        isoDate: completionIsoDate,
+        previousMinutes,
+      },
+      noticeKind: "study_finished",
+      noticeText,
+    };
+  }
+
+  const advance = advancePomodoroCycle(state.phase, state.round, nextSettings);
+  const noticeText = formatTimerCompletionNotice({
+    kind: "break_finished",
+    fromReload,
+  });
+
+  return {
+    completed: true,
+    nextState: {
+      ...state,
+      ...advance,
+      settings: nextSettings,
+      queuedSettings: null,
+      accumulatedMs: 0,
+      startedAtMs: null,
+      pendingNotice: "break_finished",
+      pendingNoticeText: noticeText,
+      alertFired: fromReload ? true : false,
+    },
+    transfer: null,
+    noticeKind: "break_finished",
+    noticeText,
+  };
+}
+
+/**
+ * Returns true when switching timer modes requires an inline confirmation.
+ */
+function shouldConfirmModeSwitch(state) {
+  if (!state || typeof state !== "object") {
+    return false;
+  }
+  return state.status !== "idle" || state.pendingNotice !== null;
+}
+
+/**
+ * Returns true when resetting the timer requires an inline confirmation
+ * (at least 30 whole elapsed seconds or stopwatch limit reached).
+ */
+function shouldConfirmReset(state, nowMs) {
+  if (!state || typeof state !== "object") {
+    return false;
+  }
+  if (state.status === "limit_reached") {
+    return true;
+  }
+  return Math.floor(computeElapsedMs(state, nowMs) / 1000) >= TIMER_MIN_SAVE_SECONDS;
+}
+
+/**
+ * Returns exact Spanish notification title and body for a timer completion kind.
+ */
+function getTimerNotificationContent(kind, minutes) {
+  if (kind === "study_finished") {
+    return {
+      title: "¡Bloque de estudio terminado!",
+      body: `Se pasaron ${minutes} min al formulario. Vuelve para revisar y guardar.`,
+    };
+  }
+  if (kind === "break_finished") {
+    return {
+      title: "¡Descanso terminado!",
+      body: "¿Listo para el siguiente bloque de estudio?",
+    };
+  }
+  if (kind === "limit_reached") {
+    return {
+      title: "Límite de 24 h alcanzado",
+      body: "El cronómetro se detuvo en 1440 min.",
+    };
+  }
+  return null;
+}
+
+/**
+ * Returns a fresh array describing the local synthesized tone sequence (total <= 1 s).
+ */
+function getTimerAudioPattern(kind) {
+  if (kind === "study_finished" || kind === "test") {
+    return [{ freq: 587.33, durationMs: 220, delayMs: 0 }];
+  }
+  if (kind === "break_finished") {
+    return [
+      { freq: 523.25, durationMs: 140, delayMs: 0 },
+      { freq: 659.25, durationMs: 140, delayMs: 260 },
+    ];
+  }
+  if (kind === "limit_reached") {
+    return [
+      { freq: 440, durationMs: 120, delayMs: 0 },
+      { freq: 440, durationMs: 120, delayMs: 230 },
+      { freq: 587.33, durationMs: 120, delayMs: 460 },
+    ];
+  }
+  return [];
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -1796,6 +2786,52 @@ if (typeof module !== "undefined" && module.exports) {
     wouldSessionRemainVisibleUnderFilter,
     formatPeriodChangeAnnouncement,
     formatFilterChangeAnnouncement,
+    TIMER_STORAGE_KEY,
+    TIMER_STORAGE_VERSION,
+    TIMER_DEFAULT_MODE,
+    TIMER_DEFAULT_TITLE,
+    TIMER_MIN_SAVE_SECONDS,
+    MAX_STOPWATCH_SECONDS,
+    MAX_STOPWATCH_MS,
+    MAX_TIMER_MINUTES,
+    TIMER_DEFAULT_SETTINGS,
+    TIMER_PRESETS,
+    TIMER_LIMITS,
+    TIMER_SETTING_ERRORS,
+    TIMER_DISCARDED_SHORT_TEXT,
+    TIMER_QUEUED_SETTINGS_TEXT,
+    TIMER_CAP_REACHED_TEXT,
+    TIMER_CONFIRM_SWITCH_MODE_TEXT,
+    TIMER_CONFIRM_RESET_TEXT,
+    TIMER_AUDIO_BLOCKED_TEXT,
+    TIMER_NOTIFICATION_UNAVAILABLE_TEXT,
+    TIMER_NOTIFICATION_DENIED_TEXT,
+    TIMER_NOTIFICATION_DISMISSED_TEXT,
+    TIMER_STORAGE_WRITE_ERROR_TEXT,
+    SESSION_SAVE_DEGRADED_ERROR,
+    FORM_DATE_OR_MINUTES_ERRORS,
+    createDefaultTimerState,
+    parseTimerSettingField,
+    getActiveTimerPresetId,
+    sanitizeTimerSettings,
+    sanitizeTimerState,
+    computeElapsedMs,
+    getTimerDisplayMs,
+    formatTimerClock,
+    getDisplaySecondsForTimer,
+    calculateSessionMinutesFromElapsedMs,
+    getLocalIsoDateFromTimestamp,
+    advancePomodoroCycle,
+    applyTimerSettingsChange,
+    isFormDateOrMinutesError,
+    getTimerCollapsedLabel,
+    getTimerDocumentTitle,
+    formatTimerCompletionNotice,
+    resolveTimerCompletion,
+    shouldConfirmModeSwitch,
+    shouldConfirmReset,
+    getTimerNotificationContent,
+    getTimerAudioPattern,
   };
 }
 
@@ -1857,6 +2893,76 @@ if (typeof document !== "undefined") {
   const topicFilterEmpty = document.getElementById("historial-filtro-vacio");
   const topicFilterEmptyText = document.getElementById("historial-filtro-vacio-texto");
   const topicFilterShowAllButton = document.getElementById("historial-filtro-ver-todas");
+  const timerToggle = document.getElementById("timer-toggle");
+  const timerLive = document.getElementById("timer-live");
+  const timerPanel = document.getElementById("timer-panel");
+  const timerModeStopwatch = document.getElementById("timer-mode-stopwatch");
+  const timerModePomodoro = document.getElementById("timer-mode-pomodoro");
+  const timerPhaseRow = document.getElementById("timer-phase-row");
+  const timerPhaseBadge = document.getElementById("timer-phase-badge");
+  const timerRoundIndicator = document.getElementById("timer-round-indicator");
+  const timerDisplay = document.getElementById("timer-display");
+  const timerProgress = document.getElementById("timer-progress");
+  const timerProgressFill = document.getElementById("timer-progress-fill");
+  const timerActions = document.getElementById("timer-actions");
+  const timerConfirm = document.getElementById("timer-confirm");
+  const timerConfirmText = document.getElementById("timer-confirm-text");
+  const timerConfirmAccept = document.getElementById("timer-confirm-accept");
+  const timerConfirmCancel = document.getElementById("timer-confirm-cancel");
+  const timerNotice = document.getElementById("timer-notice");
+  const timerStorageNotice = document.getElementById("timer-storage-notice");
+  const timerAudioNotice = document.getElementById("timer-audio-notice");
+  const timerNotificationNoticeEl = document.getElementById(
+    "timer-notification-notice"
+  );
+  const timerSettingsToggle = document.getElementById("timer-settings-toggle");
+  const timerSettingsPanel = document.getElementById("timer-settings-panel");
+  const timerPomodoroSettings = document.getElementById("timer-pomodoro-settings");
+  const timerPresetButtons = timerSettingsPanel
+    ? Array.from(timerSettingsPanel.querySelectorAll("[data-preset]"))
+    : [];
+  const timerIncludeBreaks = document.getElementById("timer-include-breaks");
+  const timerSoundToggle = document.getElementById("timer-sound-toggle");
+  const timerTestSoundButton = document.getElementById("timer-test-sound");
+  const timerNotificationsToggle = document.getElementById(
+    "timer-notifications-toggle"
+  );
+  const timerSettingFields = [
+    {
+      key: "studyMinutes",
+      input: document.getElementById("timer-study-minutes"),
+      error: document.getElementById("timer-study-minutes-error"),
+      isBreak: false,
+    },
+    {
+      key: "shortBreakMinutes",
+      input: document.getElementById("timer-short-break-minutes"),
+      error: document.getElementById("timer-short-break-minutes-error"),
+      isBreak: true,
+    },
+    {
+      key: "longBreakMinutes",
+      input: document.getElementById("timer-long-break-minutes"),
+      error: document.getElementById("timer-long-break-minutes-error"),
+      isBreak: true,
+    },
+    {
+      key: "roundsBeforeLongBreak",
+      input: document.getElementById("timer-rounds"),
+      error: document.getElementById("timer-rounds-error"),
+      isBreak: false,
+    },
+  ];
+  const submitSessionButton = formulario
+    ? formulario.querySelector('button[type="submit"]')
+    : null;
+
+  const TIMER_TICK_INTERVAL_MS = 250;
+  const TIMER_PHASE_LABELS = {
+    study: "Estudio",
+    short_break: "Descanso corto",
+    long_break: "Descanso largo",
+  };
 
   let hasScrolledHeatmapToEnd = false;
   let themeTransitionTimer = null;
@@ -1868,6 +2974,25 @@ if (typeof document !== "undefined") {
   let openRowState = null;
   let activeTopicPeriod = TOPIC_BREAKDOWN_DEFAULT_PERIOD;
   let activeTopicFilter = null;
+  let timerState = createDefaultTimerState();
+  let isTimerExpanded = false;
+  let isTimerSettingsOpen = false;
+  let timerInlineConfirm = null;
+  let timerFieldErrors = {
+    studyMinutes: "",
+    shortBreakMinutes: "",
+    longBreakMinutes: "",
+    roundsBeforeLongBreak: "",
+  };
+  let timerStorageWriteError = false;
+  let timerAudioBlockedNotice = false;
+  let timerAudioUnlockBound = false;
+  let audioContext = null;
+  let timerNotificationNotice = "";
+  let notificationRequestToken = 0;
+  let timerTransientNotice = "";
+  let timerTickInterval = null;
+  let lastTimerActionsKey = "";
 
   function getNormalizedSessions(sourceRawSessions = rawSessions) {
     if (!Array.isArray(sourceRawSessions)) {
@@ -3235,6 +4360,1247 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function readTimerStateSafe() {
+    try {
+      const raw = localStorage.getItem(TIMER_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveTimerStateSafe(state) {
+    try {
+      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(state));
+      timerStorageWriteError = false;
+      return true;
+    } catch {
+      timerStorageWriteError = true;
+      return false;
+    }
+  }
+
+  // Selective form transfer and Pomodoro settings UI (T7)
+  function applyTimerTransferToForm(transfer, options = {}) {
+    if (!transfer || !inputFecha || !inputMinutos) {
+      return;
+    }
+    const { minutes, isoDate } = transfer;
+    const moveFocus = Boolean(options && options.moveFocus);
+
+    if (typeof isoDate === "string" && isValidIsoDate(isoDate)) {
+      inputFecha.value = isoAFechaEsp(isoDate);
+      const todayIso = obtenerFechaLocal();
+      if (inputFechaPicker && isoDate <= todayIso) {
+        inputFechaPicker.value = isoDate;
+      }
+    }
+
+    if (Number.isFinite(minutes) && minutes > 0) {
+      inputMinutos.value = String(minutes);
+    }
+
+    // Preserve topic, note, note counter, open rows, and filters untouched.
+    if (
+      mensajeError &&
+      !mensajeError.hidden &&
+      isFormDateOrMinutesError(mensajeError.textContent)
+    ) {
+      limpiarError();
+    }
+
+    if (moveFocus) {
+      const hasTopic =
+        inputTema &&
+        typeof inputTema.value === "string" &&
+        inputTema.value.trim().length > 0;
+      if (!hasTopic && inputTema && typeof inputTema.focus === "function") {
+        inputTema.focus();
+      } else if (
+        submitSessionButton &&
+        typeof submitSessionButton.focus === "function"
+      ) {
+        submitSessionButton.focus();
+      }
+    }
+  }
+
+  function clearTimerBreakFieldErrors() {
+    timerFieldErrors.shortBreakMinutes = "";
+    timerFieldErrors.longBreakMinutes = "";
+  }
+
+  function syncTimerSettingsUI() {
+    if (timerSettingsToggle) {
+      timerSettingsToggle.setAttribute("aria-expanded", String(isTimerSettingsOpen));
+      timerSettingsToggle.textContent = isTimerSettingsOpen
+        ? "Ocultar ajustes"
+        : "Personalizar";
+    }
+    if (timerSettingsPanel) {
+      timerSettingsPanel.hidden = !isTimerSettingsOpen;
+    }
+    if (timerPomodoroSettings) {
+      timerPomodoroSettings.hidden = timerState.mode !== "pomodoro";
+    }
+
+    const effectiveSettings = getEffectiveSettingsAfterBlock(timerState);
+    const activePresetId = getActiveTimerPresetId(effectiveSettings);
+
+    for (const button of timerPresetButtons) {
+      const presetId = button.dataset ? button.dataset.preset : "";
+      button.setAttribute("aria-pressed", String(activePresetId === presetId));
+    }
+
+    if (timerIncludeBreaks) {
+      timerIncludeBreaks.checked = effectiveSettings.includeBreaks === true;
+    }
+
+    const breaksDisabled = effectiveSettings.includeBreaks !== true;
+    for (const field of timerSettingFields) {
+      const errorText = timerFieldErrors[field.key] || "";
+      if (field.input) {
+        if (field.isBreak) {
+          field.input.disabled = breaksDisabled;
+        }
+        if (errorText) {
+          field.input.setAttribute("aria-invalid", "true");
+        } else {
+          field.input.removeAttribute("aria-invalid");
+          if (document.activeElement !== field.input) {
+            field.input.value = String(effectiveSettings[field.key]);
+          }
+        }
+      }
+      if (field.error) {
+        field.error.textContent = errorText;
+        field.error.hidden = !errorText;
+      }
+    }
+
+    if (timerSoundToggle) {
+      timerSoundToggle.checked = timerState.soundEnabled === true;
+    }
+    if (timerNotificationsToggle) {
+      timerNotificationsToggle.checked = timerState.notificationsEnabled === true;
+    }
+  }
+
+  function commitTimerSettingsObject(nextSettings) {
+    const result = applyTimerSettingsChange(timerState, nextSettings);
+    timerState = result.nextState;
+    saveTimerStateSafe(timerState);
+    renderTimerUI(Date.now());
+    if (result.queuedNotice) {
+      reAnnounceElement(timerLive, TIMER_QUEUED_SETTINGS_TEXT);
+    }
+  }
+
+  function commitTimerSettingField(field) {
+    if (!field || !field.input || field.input.disabled) {
+      return;
+    }
+    const parsed = parseTimerSettingField(field.key, field.input.value);
+    if (!parsed.ok) {
+      timerFieldErrors[field.key] = parsed.error;
+      syncTimerSettingsUI();
+      return;
+    }
+
+    timerFieldErrors[field.key] = "";
+    field.input.value = String(parsed.value);
+    const baseSettings = getEffectiveSettingsAfterBlock(timerState);
+    if (parsed.value !== baseSettings[field.key]) {
+      commitTimerSettingsObject({
+        ...baseSettings,
+        [field.key]: parsed.value,
+      });
+    } else {
+      syncTimerSettingsUI();
+    }
+  }
+
+  function applyTimerPreset(presetId) {
+    const preset = TIMER_PRESETS.find((item) => item.id === presetId);
+    if (!preset) {
+      return;
+    }
+    const nextSettings = {
+      studyMinutes: preset.studyMinutes,
+      includeBreaks: true,
+      shortBreakMinutes: preset.shortBreakMinutes,
+      longBreakMinutes: preset.longBreakMinutes,
+      roundsBeforeLongBreak: preset.roundsBeforeLongBreak,
+    };
+    for (const field of timerSettingFields) {
+      timerFieldErrors[field.key] = "";
+      if (field.input) {
+        field.input.value = String(nextSettings[field.key]);
+      }
+    }
+    commitTimerSettingsObject(nextSettings);
+  }
+
+  function handleIncludeBreaksChange() {
+    if (!timerIncludeBreaks) {
+      return;
+    }
+    const includeBreaks = timerIncludeBreaks.checked === true;
+    if (!includeBreaks) {
+      clearTimerBreakFieldErrors();
+    }
+    const baseSettings = getEffectiveSettingsAfterBlock(timerState);
+    commitTimerSettingsObject({
+      ...baseSettings,
+      includeBreaks,
+    });
+  }
+
+  // Tab title, synthesized local audio, and optional system notifications (T8)
+  function syncTimerAlertNotices() {
+    if (timerAudioNotice) {
+      if (timerAudioBlockedNotice) {
+        timerAudioNotice.textContent = TIMER_AUDIO_BLOCKED_TEXT;
+        timerAudioNotice.hidden = false;
+      } else {
+        timerAudioNotice.textContent = "";
+        timerAudioNotice.hidden = true;
+      }
+    }
+    if (timerNotificationNoticeEl) {
+      if (timerNotificationNotice) {
+        timerNotificationNoticeEl.textContent = timerNotificationNotice;
+        timerNotificationNoticeEl.hidden = false;
+      } else {
+        timerNotificationNoticeEl.textContent = "";
+        timerNotificationNoticeEl.hidden = true;
+      }
+    }
+  }
+
+  function syncTimerDocumentTitle(nowMs = Date.now()) {
+    const nextTitle = getTimerDocumentTitle(timerState, nowMs);
+    if (document.title !== nextTitle) {
+      document.title = nextTitle;
+    }
+  }
+
+  function getAudioContextCtor() {
+    if (typeof window === "undefined") {
+      return null;
+    }
+    return window.AudioContext || window.webkitAudioContext || null;
+  }
+
+  function unbindTimerAudioUnlock() {
+    if (!timerAudioUnlockBound) {
+      return;
+    }
+    timerAudioUnlockBound = false;
+    document.removeEventListener("pointerdown", handleDeferredAudioUnlock);
+    document.removeEventListener("keydown", handleDeferredAudioUnlock);
+  }
+
+  function handleDeferredAudioUnlock() {
+    unbindTimerAudioUnlock();
+    // Unlock audio for future completions without replaying any past alert.
+    unlockTimerAudio({ reportFailure: false });
+  }
+
+  function bindTimerAudioUnlock() {
+    if (timerAudioUnlockBound) {
+      return;
+    }
+    timerAudioUnlockBound = true;
+    document.addEventListener("pointerdown", handleDeferredAudioUnlock, {
+      once: true,
+    });
+    document.addEventListener("keydown", handleDeferredAudioUnlock, {
+      once: true,
+    });
+  }
+
+  function showTimerAudioBlockedNotice() {
+    timerAudioBlockedNotice = true;
+    syncTimerAlertNotices();
+    bindTimerAudioUnlock();
+  }
+
+  function clearTimerAudioBlockedNotice() {
+    timerAudioBlockedNotice = false;
+    unbindTimerAudioUnlock();
+    syncTimerAlertNotices();
+  }
+
+  function ensureAudioContext() {
+    const AudioCtor = getAudioContextCtor();
+    if (!AudioCtor) {
+      return null;
+    }
+    try {
+      if (!audioContext) {
+        audioContext = new AudioCtor();
+      }
+      return audioContext;
+    } catch {
+      return null;
+    }
+  }
+
+  function unlockTimerAudio(options = {}) {
+    const reportFailure = Boolean(options && options.reportFailure);
+    const ctx = ensureAudioContext();
+    if (!ctx) {
+      if (reportFailure) {
+        showTimerAudioBlockedNotice();
+      }
+      return;
+    }
+    try {
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+        const result = ctx.resume();
+        if (result && typeof result.then === "function") {
+          result
+            .then(() => {
+              if (audioContext && audioContext.state === "running") {
+                clearTimerAudioBlockedNotice();
+              } else if (reportFailure) {
+                showTimerAudioBlockedNotice();
+              }
+            })
+            .catch(() => {
+              if (reportFailure) {
+                showTimerAudioBlockedNotice();
+              }
+            });
+          return;
+        }
+      }
+      if (ctx.state === "running") {
+        clearTimerAudioBlockedNotice();
+      }
+    } catch {
+      if (reportFailure) {
+        showTimerAudioBlockedNotice();
+      }
+    }
+  }
+
+  function scheduleTimerAudioPattern(ctx, kind) {
+    const pattern = getTimerAudioPattern(kind);
+    if (!pattern.length) {
+      return;
+    }
+    const baseTime = ctx.currentTime;
+    for (const tone of pattern) {
+      const startTime = baseTime + tone.delayMs / 1000;
+      const durationSec = tone.durationMs / 1000;
+      const endTime = startTime + durationSec;
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(tone.freq, startTime);
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(0.18, startTime + 0.015);
+      gain.gain.setValueAtTime(0.18, Math.max(startTime + 0.015, endTime - 0.03));
+      gain.gain.linearRampToValueAtTime(0.0001, endTime);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start(startTime);
+      oscillator.stop(endTime + 0.01);
+    }
+  }
+
+  function playTimerSound(kind) {
+    const ctx = ensureAudioContext();
+    if (!ctx) {
+      showTimerAudioBlockedNotice();
+      return;
+    }
+    try {
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+        let settled = false;
+        let blockedTimeoutId = null;
+        if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
+          blockedTimeoutId = window.setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              showTimerAudioBlockedNotice();
+            }
+          }, 250);
+        }
+        const clearBlockedTimeout = () => {
+          if (blockedTimeoutId !== null) {
+            clearTimeout(blockedTimeoutId);
+            blockedTimeoutId = null;
+          }
+        };
+        const result = ctx.resume();
+        if (result && typeof result.then === "function") {
+          result
+            .then(() => {
+              clearBlockedTimeout();
+              if (audioContext && audioContext.state === "running") {
+                const wasBlocked = settled;
+                settled = true;
+                clearTimerAudioBlockedNotice();
+                if (!wasBlocked) {
+                  scheduleTimerAudioPattern(audioContext, kind);
+                }
+              } else if (!settled) {
+                settled = true;
+                showTimerAudioBlockedNotice();
+              }
+            })
+            .catch(() => {
+              clearBlockedTimeout();
+              if (!settled) {
+                settled = true;
+                showTimerAudioBlockedNotice();
+              }
+            });
+          return;
+        }
+        clearBlockedTimeout();
+      }
+      clearTimerAudioBlockedNotice();
+      scheduleTimerAudioPattern(ctx, kind);
+    } catch {
+      showTimerAudioBlockedNotice();
+    }
+  }
+
+  function getNotificationPermissionState() {
+    if (typeof Notification === "undefined") {
+      return "unavailable";
+    }
+    try {
+      const permission = Notification.permission;
+      if (
+        permission === "granted" ||
+        permission === "denied" ||
+        permission === "default"
+      ) {
+        return permission;
+      }
+      return "unavailable";
+    } catch {
+      return "unavailable";
+    }
+  }
+
+  function reconcileStoredNotificationPermission() {
+    if (!timerState.notificationsEnabled) {
+      return;
+    }
+    const status = getNotificationPermissionState();
+    if (status === "granted") {
+      timerNotificationNotice = "";
+      return;
+    }
+    timerState = { ...timerState, notificationsEnabled: false };
+    if (status === "unavailable") {
+      timerNotificationNotice = TIMER_NOTIFICATION_UNAVAILABLE_TEXT;
+    } else if (status === "denied") {
+      timerNotificationNotice = TIMER_NOTIFICATION_DENIED_TEXT;
+    } else {
+      timerNotificationNotice = TIMER_NOTIFICATION_DISMISSED_TEXT;
+    }
+    saveTimerStateSafe(timerState);
+  }
+
+  function applyNotificationPermissionOutcome(outcome) {
+    if (outcome === "granted") {
+      timerState = { ...timerState, notificationsEnabled: true };
+      timerNotificationNotice = "";
+    } else if (outcome === "denied") {
+      timerState = { ...timerState, notificationsEnabled: false };
+      timerNotificationNotice = TIMER_NOTIFICATION_DENIED_TEXT;
+    } else if (outcome === "unavailable") {
+      timerState = { ...timerState, notificationsEnabled: false };
+      timerNotificationNotice = TIMER_NOTIFICATION_UNAVAILABLE_TEXT;
+    } else {
+      timerState = { ...timerState, notificationsEnabled: false };
+      timerNotificationNotice = TIMER_NOTIFICATION_DISMISSED_TEXT;
+    }
+    saveTimerStateSafe(timerState);
+    renderTimerUI(Date.now());
+  }
+
+  function handleSoundToggleChange() {
+    if (!timerSoundToggle) {
+      return;
+    }
+    const enabled = timerSoundToggle.checked === true;
+    timerState = { ...timerState, soundEnabled: enabled };
+    saveTimerStateSafe(timerState);
+    if (enabled) {
+      unlockTimerAudio({ reportFailure: true });
+    } else {
+      clearTimerAudioBlockedNotice();
+    }
+    renderTimerUI(Date.now());
+  }
+
+  function handleNotificationsToggleChange() {
+    if (!timerNotificationsToggle) {
+      return;
+    }
+    notificationRequestToken += 1;
+    const currentToken = notificationRequestToken;
+
+    if (!timerNotificationsToggle.checked) {
+      timerState = { ...timerState, notificationsEnabled: false };
+      timerNotificationNotice = "";
+      saveTimerStateSafe(timerState);
+      renderTimerUI(Date.now());
+      return;
+    }
+
+    const status = getNotificationPermissionState();
+    if (status === "unavailable") {
+      applyNotificationPermissionOutcome("unavailable");
+      return;
+    }
+    if (status === "granted") {
+      applyNotificationPermissionOutcome("granted");
+      return;
+    }
+    if (status === "denied") {
+      applyNotificationPermissionOutcome("denied");
+      return;
+    }
+
+    if (typeof Notification.requestPermission !== "function") {
+      applyNotificationPermissionOutcome("unavailable");
+      return;
+    }
+
+    try {
+      let settled = false;
+      const finish = (outcome) => {
+        if (settled || currentToken !== notificationRequestToken) {
+          return;
+        }
+        settled = true;
+        const effectiveOutcome =
+          outcome === "granted" &&
+          getNotificationPermissionState() !== "granted"
+            ? "unavailable"
+            : outcome;
+        applyNotificationPermissionOutcome(effectiveOutcome);
+      };
+      const result = Notification.requestPermission((legacyResult) => {
+        finish(legacyResult);
+      });
+      if (result && typeof result.then === "function") {
+        result
+          .then((permission) => finish(permission))
+          .catch(() => finish("unavailable"));
+      } else if (typeof result === "string") {
+        finish(result);
+      }
+    } catch {
+      applyNotificationPermissionOutcome("unavailable");
+    }
+  }
+
+  function sendTimerNotification(kind, minutes) {
+    if (
+      !timerState.notificationsEnabled ||
+      getNotificationPermissionState() !== "granted"
+    ) {
+      return;
+    }
+    const isHiddenOrUnfocused =
+      document.visibilityState === "hidden" ||
+      document.hidden === true ||
+      (typeof document.hasFocus === "function" && !document.hasFocus());
+    if (!isHiddenOrUnfocused) {
+      return;
+    }
+    const content = getTimerNotificationContent(kind, minutes);
+    if (!content) {
+      return;
+    }
+    try {
+      const notification = new Notification(content.title, {
+        body: content.body,
+      });
+      notification.onclick = () => {
+        if (
+          typeof window !== "undefined" &&
+          typeof window.focus === "function"
+        ) {
+          try {
+            window.focus();
+          } catch {
+            // Ignore browser window focus restrictions
+          }
+        }
+        try {
+          notification.close();
+        } catch {
+          // Ignore close errors
+        }
+        expandTimerPanel();
+      };
+    } catch {
+      timerNotificationNotice = TIMER_NOTIFICATION_UNAVAILABLE_TEXT;
+      syncTimerAlertNotices();
+    }
+  }
+
+  function onTimerCompletionAlerts(completion) {
+    if (!completion || !completion.noticeKind) {
+      return;
+    }
+    if (timerState.soundEnabled) {
+      playTimerSound(completion.noticeKind);
+    }
+    const minutes =
+      completion.transfer && Number.isFinite(completion.transfer.minutes)
+        ? completion.transfer.minutes
+        : 0;
+    sendTimerNotification(completion.noticeKind, minutes);
+  }
+
+  function getEffectiveSettingsAfterBlock(state) {
+    return state.queuedSettings
+      ? sanitizeTimerSettings(state.queuedSettings)
+      : sanitizeTimerSettings(state.settings);
+  }
+
+  function stopTimerTickLoop() {
+    if (timerTickInterval !== null) {
+      clearInterval(timerTickInterval);
+      timerTickInterval = null;
+    }
+  }
+
+  function syncTimerTickLoop() {
+    if (timerState.status === "running") {
+      if (timerTickInterval === null && typeof window !== "undefined") {
+        timerTickInterval = window.setInterval(
+          reconcileLiveTimer,
+          TIMER_TICK_INTERVAL_MS
+        );
+      }
+    } else {
+      stopTimerTickLoop();
+    }
+  }
+
+  function createTimerActionButton(action, label, variant = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = variant
+      ? `timer-action-btn ${variant}`
+      : "timer-action-btn";
+    button.dataset.timerAction = action;
+    button.textContent = label;
+    return button;
+  }
+
+  function getTimerActionDescriptors(state) {
+    if (state.status === "limit_reached") {
+      return [
+        { action: "stop-and-use", label: "Detener y usar", variant: "timer-action-primary" },
+        { action: "reset", label: "Reiniciar", variant: "" },
+      ];
+    }
+    if (state.status === "break_ready") {
+      return [
+        { action: "start-break", label: "Iniciar descanso", variant: "timer-action-primary" },
+        { action: "skip-break", label: "Saltar descanso", variant: "" },
+      ];
+    }
+
+    const isBreak = isTimerBreakPhase(state);
+    if (state.status === "running") {
+      if (isBreak) {
+        return [
+          { action: "pause", label: "Pausar", variant: "timer-action-primary" },
+          { action: "skip-break", label: "Saltar descanso", variant: "" },
+        ];
+      }
+      return [
+        { action: "pause", label: "Pausar", variant: "timer-action-primary" },
+        { action: "stop-and-use", label: "Detener y usar", variant: "" },
+        { action: "reset", label: "Reiniciar", variant: "" },
+      ];
+    }
+
+    if (state.status === "paused") {
+      if (isBreak) {
+        return [
+          { action: "resume", label: "Reanudar", variant: "timer-action-primary" },
+          { action: "skip-break", label: "Saltar descanso", variant: "" },
+        ];
+      }
+      return [
+        { action: "resume", label: "Reanudar", variant: "timer-action-primary" },
+        { action: "stop-and-use", label: "Detener y usar", variant: "" },
+        { action: "reset", label: "Reiniciar", variant: "" },
+      ];
+    }
+
+    return [{ action: "start", label: "Iniciar", variant: "timer-action-primary" }];
+  }
+
+  function focusTimerModeButton(mode) {
+    const target =
+      mode === "stopwatch" ? timerModeStopwatch : timerModePomodoro;
+    if (target && typeof target.focus === "function") {
+      target.focus();
+    }
+  }
+
+  function focusTimerActionButton(action) {
+    if (!timerActions) {
+      return;
+    }
+    const button = timerActions.querySelector(`[data-timer-action="${action}"]`);
+    if (button && typeof button.focus === "function") {
+      button.focus();
+    }
+  }
+
+  function renderTimerUI(nowMs = Date.now()) {
+    if (!timerToggle || !timerPanel) {
+      return;
+    }
+
+    timerToggle.setAttribute("aria-expanded", String(isTimerExpanded));
+    timerToggle.textContent = isTimerExpanded
+      ? "Ocultar temporizador"
+      : getTimerCollapsedLabel(timerState, nowMs);
+    timerPanel.hidden = !isTimerExpanded;
+
+    if (timerModeStopwatch) {
+      timerModeStopwatch.setAttribute(
+        "aria-pressed",
+        String(timerState.mode === "stopwatch")
+      );
+    }
+    if (timerModePomodoro) {
+      timerModePomodoro.setAttribute(
+        "aria-pressed",
+        String(timerState.mode === "pomodoro")
+      );
+    }
+
+    const isPomodoro = timerState.mode === "pomodoro";
+    if (timerPhaseRow) {
+      timerPhaseRow.hidden = !isPomodoro;
+    }
+    if (timerProgress) {
+      timerProgress.hidden = !isPomodoro;
+    }
+
+    if (isPomodoro) {
+      const isBreak = isTimerBreakPhase(timerState);
+      if (timerPhaseBadge) {
+        timerPhaseBadge.textContent =
+          TIMER_PHASE_LABELS[timerState.phase] || TIMER_PHASE_LABELS.study;
+        timerPhaseBadge.dataset.phase = timerState.phase;
+        timerPhaseBadge.classList.toggle("is-break", isBreak);
+      }
+      if (timerRoundIndicator) {
+        timerRoundIndicator.textContent = `Ronda ${timerState.round} de ${timerState.settings.roundsBeforeLongBreak}`;
+      }
+      if (timerProgressFill) {
+        const elapsedMs = computeElapsedMs(timerState, nowMs);
+        const percent =
+          timerState.targetDurationMs > 0
+            ? Math.max(0, Math.min(100, (elapsedMs / timerState.targetDurationMs) * 100))
+            : 0;
+        timerProgressFill.style.width = `${percent}%`;
+      }
+    } else if (timerProgressFill) {
+      timerProgressFill.style.width = "0%";
+    }
+
+    if (timerDisplay) {
+      timerDisplay.textContent = formatTimerClock(
+        getDisplaySecondsForTimer(timerState, nowMs)
+      );
+    }
+
+    if (timerActions) {
+      const actionsKey = `${timerState.mode}|${timerState.phase}|${timerState.status}`;
+      if (actionsKey !== lastTimerActionsKey) {
+        const descriptors = getTimerActionDescriptors(timerState);
+        const buttons = descriptors.map((item) =>
+          createTimerActionButton(item.action, item.label, item.variant)
+        );
+        timerActions.replaceChildren(...buttons);
+        lastTimerActionsKey = actionsKey;
+      }
+    }
+
+    if (timerConfirm && timerConfirmText && timerConfirmAccept && timerConfirmCancel) {
+      if (timerInlineConfirm === null) {
+        timerConfirm.hidden = true;
+        timerConfirmText.textContent = "";
+        timerConfirmAccept.textContent = "";
+        timerConfirmCancel.textContent = "";
+      } else if (timerInlineConfirm.type === "switch_mode") {
+        timerConfirmText.textContent = TIMER_CONFIRM_SWITCH_MODE_TEXT;
+        timerConfirmAccept.textContent = "Cambiar y descartar";
+        timerConfirmCancel.textContent = "Seguir con el actual";
+        timerConfirm.hidden = false;
+      } else if (timerInlineConfirm.type === "reset") {
+        timerConfirmText.textContent = TIMER_CONFIRM_RESET_TEXT;
+        timerConfirmAccept.textContent = "Reiniciar";
+        timerConfirmCancel.textContent = "Cancelar";
+        timerConfirm.hidden = false;
+      }
+    }
+
+    if (timerNotice) {
+      const baseNotice = timerState.pendingNoticeText || timerTransientNotice;
+      const queuedNoticeText =
+        timerState.queuedSettings !== null ? TIMER_QUEUED_SETTINGS_TEXT : "";
+      const noticeMessage =
+        baseNotice && queuedNoticeText && baseNotice !== queuedNoticeText
+          ? `${baseNotice} ${queuedNoticeText}`
+          : baseNotice || queuedNoticeText;
+      timerNotice.textContent = noticeMessage;
+      timerNotice.hidden = !noticeMessage;
+    }
+
+    if (timerStorageNotice) {
+      if (timerStorageWriteError) {
+        timerStorageNotice.textContent = TIMER_STORAGE_WRITE_ERROR_TEXT;
+        timerStorageNotice.hidden = false;
+      } else {
+        timerStorageNotice.textContent = "";
+        timerStorageNotice.hidden = true;
+      }
+    }
+
+    syncTimerAlertNotices();
+    syncTimerSettingsUI();
+    syncTimerDocumentTitle(nowMs);
+  }
+
+  function reconcileLiveTimer() {
+    const nowMs = Date.now();
+    if (timerState.status === "running") {
+      const completion = resolveTimerCompletion(timerState, nowMs, {
+        fromReload: false,
+      });
+      if (completion.completed) {
+        timerState = completion.nextState;
+        if (
+          timerInlineConfirm !== null &&
+          timerInlineConfirm.type === "reset" &&
+          timerState.status !== "limit_reached"
+        ) {
+          timerInlineConfirm = null;
+        }
+        stopTimerTickLoop();
+        if (completion.transfer !== null) {
+          applyTimerTransferToForm(completion.transfer, { moveFocus: false });
+        }
+        if (!timerState.alertFired) {
+          timerState.alertFired = true;
+          saveTimerStateSafe(timerState);
+          reAnnounceElement(timerLive, completion.noticeText);
+          onTimerCompletionAlerts(completion);
+        } else {
+          saveTimerStateSafe(timerState);
+        }
+      }
+    }
+    syncTimerTickLoop();
+    renderTimerUI(nowMs);
+  }
+
+  function expandTimerPanel() {
+    isTimerExpanded = true;
+    renderTimerUI(Date.now());
+    focusTimerModeButton(timerState.mode);
+  }
+
+  function collapseTimerPanel(restoreFocus = true) {
+    isTimerExpanded = false;
+    timerInlineConfirm = null;
+    renderTimerUI(Date.now());
+    if (restoreFocus && timerToggle && typeof timerToggle.focus === "function") {
+      timerToggle.focus();
+    }
+  }
+
+  function cancelTimerInlineConfirm() {
+    if (timerInlineConfirm === null) {
+      return;
+    }
+    const previous = timerInlineConfirm;
+    timerInlineConfirm = null;
+    renderTimerUI(Date.now());
+    if (previous.type === "switch_mode") {
+      focusTimerModeButton(previous.nextMode);
+    } else if (previous.type === "reset") {
+      focusTimerActionButton("reset");
+    }
+  }
+
+  function performModeSwitch(nextMode) {
+    if (!TIMER_VALID_MODES.has(nextMode)) {
+      return;
+    }
+    const nowMs = Date.now();
+    const nextSettings = getEffectiveSettingsAfterBlock(timerState);
+    timerState = {
+      ...timerState,
+      mode: nextMode,
+      phase: "study",
+      round: 1,
+      status: "idle",
+      settings: nextSettings,
+      queuedSettings: null,
+      accumulatedMs: 0,
+      startedAtMs: null,
+      targetDurationMs: getTimerPhaseDurationMs(nextMode, "study", nextSettings),
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = "";
+    stopTimerTickLoop();
+    saveTimerStateSafe(timerState);
+    renderTimerUI(nowMs);
+    focusTimerModeButton(nextMode);
+    reAnnounceElement(
+      timerLive,
+      nextMode === "stopwatch" ? "Modo Cronómetro." : "Modo Pomodoro."
+    );
+  }
+
+  function requestModeSwitch(nextMode) {
+    if (!TIMER_VALID_MODES.has(nextMode) || nextMode === timerState.mode) {
+      return;
+    }
+    if (shouldConfirmModeSwitch(timerState)) {
+      timerInlineConfirm = { type: "switch_mode", nextMode };
+      renderTimerUI(Date.now());
+      if (timerConfirmCancel && typeof timerConfirmCancel.focus === "function") {
+        timerConfirmCancel.focus();
+      }
+      return;
+    }
+    performModeSwitch(nextMode);
+  }
+
+  function performTimerReset() {
+    const nowMs = Date.now();
+    const nextSettings = getEffectiveSettingsAfterBlock(timerState);
+    timerState = {
+      ...timerState,
+      phase: "study",
+      round: timerState.mode === "stopwatch" ? 1 : timerState.round,
+      status: "idle",
+      settings: nextSettings,
+      queuedSettings: null,
+      accumulatedMs: 0,
+      startedAtMs: null,
+      targetDurationMs: getTimerPhaseDurationMs(
+        timerState.mode,
+        "study",
+        nextSettings
+      ),
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = "";
+    stopTimerTickLoop();
+    saveTimerStateSafe(timerState);
+    renderTimerUI(nowMs);
+    focusTimerActionButton("start");
+    reAnnounceElement(timerLive, "Temporizador reiniciado.");
+  }
+
+  function requestTimerReset() {
+    if (shouldConfirmReset(timerState, Date.now())) {
+      timerInlineConfirm = { type: "reset" };
+      renderTimerUI(Date.now());
+      if (timerConfirmCancel && typeof timerConfirmCancel.focus === "function") {
+        timerConfirmCancel.focus();
+      }
+      return;
+    }
+    performTimerReset();
+  }
+
+  function performTimerStart() {
+    if (timerState.status !== "idle") {
+      return;
+    }
+    unlockTimerAudio({ reportFailure: timerState.soundEnabled });
+    const nowMs = Date.now();
+    timerState = {
+      ...timerState,
+      status: "running",
+      accumulatedMs: 0,
+      startedAtMs: nowMs,
+      targetDurationMs: getTimerPhaseDurationMs(
+        timerState.mode,
+        timerState.phase,
+        timerState.settings
+      ),
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = "";
+    saveTimerStateSafe(timerState);
+    syncTimerTickLoop();
+    renderTimerUI(nowMs);
+    focusTimerActionButton("pause");
+    reAnnounceElement(
+      timerLive,
+      timerState.mode === "stopwatch"
+        ? "Cronómetro iniciado."
+        : "Bloque de estudio iniciado."
+    );
+  }
+
+  function performTimerPause() {
+    if (timerState.status !== "running") {
+      return;
+    }
+    const nowMs = Date.now();
+    const completion = resolveTimerCompletion(timerState, nowMs, {
+      fromReload: false,
+    });
+    if (completion.completed) {
+      reconcileLiveTimer();
+      return;
+    }
+    const elapsedMs = computeElapsedMs(timerState, nowMs);
+    timerState = {
+      ...timerState,
+      status: "paused",
+      accumulatedMs: Math.min(elapsedMs, MAX_STOPWATCH_MS),
+      startedAtMs: null,
+    };
+    stopTimerTickLoop();
+    saveTimerStateSafe(timerState);
+    renderTimerUI(nowMs);
+    focusTimerActionButton("resume");
+    reAnnounceElement(
+      timerLive,
+      isTimerBreakPhase(timerState)
+        ? "Descanso en pausa."
+        : "Temporizador en pausa."
+    );
+  }
+
+  function performTimerResume() {
+    if (timerState.status !== "paused") {
+      return;
+    }
+    unlockTimerAudio({ reportFailure: timerState.soundEnabled });
+    const nowMs = Date.now();
+    timerState = {
+      ...timerState,
+      status: "running",
+      startedAtMs: nowMs,
+    };
+    saveTimerStateSafe(timerState);
+    syncTimerTickLoop();
+    renderTimerUI(nowMs);
+    focusTimerActionButton("pause");
+    reAnnounceElement(
+      timerLive,
+      isTimerBreakPhase(timerState)
+        ? "Descanso reanudado."
+        : "Temporizador reanudado."
+    );
+  }
+
+  function performStartBreak() {
+    if (timerState.status !== "break_ready") {
+      return;
+    }
+    unlockTimerAudio({ reportFailure: timerState.soundEnabled });
+    const nowMs = Date.now();
+    const label =
+      timerState.phase === "long_break"
+        ? "Descanso largo iniciado."
+        : "Descanso corto iniciado.";
+    timerState = {
+      ...timerState,
+      status: "running",
+      accumulatedMs: 0,
+      startedAtMs: nowMs,
+      targetDurationMs: getTimerPhaseDurationMs(
+        "pomodoro",
+        timerState.phase,
+        timerState.settings
+      ),
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = "";
+    saveTimerStateSafe(timerState);
+    syncTimerTickLoop();
+    renderTimerUI(nowMs);
+    focusTimerActionButton("pause");
+    reAnnounceElement(timerLive, label);
+  }
+
+  function performSkipBreak() {
+    if (!isTimerBreakPhase(timerState)) {
+      return;
+    }
+    const nowMs = Date.now();
+    const nextSettings = getEffectiveSettingsAfterBlock(timerState);
+    const advanced = advancePomodoroCycle(
+      timerState.phase,
+      timerState.round,
+      nextSettings
+    );
+    timerState = {
+      ...timerState,
+      ...advanced,
+      settings: nextSettings,
+      queuedSettings: null,
+      accumulatedMs: 0,
+      startedAtMs: null,
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = "";
+    stopTimerTickLoop();
+    saveTimerStateSafe(timerState);
+    renderTimerUI(nowMs);
+    focusTimerActionButton("start");
+    reAnnounceElement(timerLive, "Descanso saltado.");
+  }
+
+  function performStopAndUse() {
+    if (
+      timerState.status !== "running" &&
+      timerState.status !== "paused" &&
+      timerState.status !== "limit_reached"
+    ) {
+      return;
+    }
+    if (isTimerBreakPhase(timerState)) {
+      return;
+    }
+    const nowMs = Date.now();
+    const elapsedMs = computeElapsedMs(timerState, nowMs);
+    const result = calculateSessionMinutesFromElapsedMs(elapsedMs);
+    const nextSettings = getEffectiveSettingsAfterBlock(timerState);
+
+    if (result.discarded) {
+      timerState = {
+        ...timerState,
+        phase: "study",
+        status: "idle",
+        settings: nextSettings,
+        queuedSettings: null,
+        accumulatedMs: 0,
+        startedAtMs: null,
+        targetDurationMs: getTimerPhaseDurationMs(
+          timerState.mode,
+          "study",
+          nextSettings
+        ),
+        pendingNotice: null,
+        pendingNoticeText: "",
+        alertFired: false,
+      };
+      timerInlineConfirm = null;
+      timerTransientNotice = TIMER_DISCARDED_SHORT_TEXT;
+      stopTimerTickLoop();
+      saveTimerStateSafe(timerState);
+      renderTimerUI(nowMs);
+      focusTimerActionButton("start");
+      reAnnounceElement(timerLive, TIMER_DISCARDED_SHORT_TEXT);
+      return;
+    }
+
+    const transfer = {
+      minutes: result.minutes,
+      isoDate: getLocalIsoDateFromTimestamp(nowMs),
+      previousMinutes: timerState.unsavedTransferMinutes,
+    };
+    timerState = {
+      ...timerState,
+      phase: "study",
+      status: "idle",
+      settings: nextSettings,
+      queuedSettings: null,
+      accumulatedMs: 0,
+      startedAtMs: null,
+      targetDurationMs: getTimerPhaseDurationMs(
+        timerState.mode,
+        "study",
+        nextSettings
+      ),
+      pendingNotice: null,
+      pendingNoticeText: "",
+      alertFired: false,
+      unsavedTransferMinutes: result.minutes,
+    };
+    timerInlineConfirm = null;
+    timerTransientNotice = `Se pasaron ${result.minutes} min al formulario. Revisa y pulsa Guardar sesión.`;
+    stopTimerTickLoop();
+    saveTimerStateSafe(timerState);
+    applyTimerTransferToForm(transfer, { moveFocus: true });
+    renderTimerUI(nowMs);
+    reAnnounceElement(timerLive, timerTransientNotice);
+  }
+
+  function handleTimerAction(action) {
+    switch (action) {
+      case "start":
+      case "start-next-study":
+        performTimerStart();
+        break;
+      case "pause":
+        performTimerPause();
+        break;
+      case "resume":
+        performTimerResume();
+        break;
+      case "stop-and-use":
+        performStopAndUse();
+        break;
+      case "reset":
+        requestTimerReset();
+        break;
+      case "start-break":
+        performStartBreak();
+        break;
+      case "skip-break":
+        performSkipBreak();
+        break;
+      default:
+        break;
+    }
+  }
+
   function mostrarError(texto) {
     mensajeError.textContent = texto;
     mensajeError.hidden = false;
@@ -4296,6 +6662,10 @@ if (typeof document !== "undefined") {
 
   formulario.addEventListener("submit", (evento) => {
     evento.preventDefault();
+    if (!sessionsReadOk) {
+      mostrarError(SESSION_SAVE_DEGRADED_ERROR);
+      return;
+    }
     limpiarError();
 
     const fechaTexto = inputFecha.value.trim();
@@ -4357,6 +6727,25 @@ if (typeof document !== "undefined") {
     sesiones = getNormalizedSessions(rawSessions);
     renderizarTodo(sesiones);
 
+    const hasTimerNoticeToClear =
+      timerState.pendingNotice !== null ||
+      timerState.pendingNoticeText !== "" ||
+      timerState.alertFired !== false ||
+      timerState.unsavedTransferMinutes !== null ||
+      timerTransientNotice !== "";
+    if (hasTimerNoticeToClear) {
+      timerState = {
+        ...timerState,
+        pendingNotice: null,
+        pendingNoticeText: "",
+        alertFired: false,
+        unsavedTransferMinutes: null,
+      };
+      timerTransientNotice = "";
+      saveTimerStateSafe(timerState);
+      renderTimerUI(Date.now());
+    }
+
     formulario.reset();
     prepararFechaPorDefecto();
     lastNoteCounterStatus = "normal";
@@ -4389,6 +6778,130 @@ if (typeof document !== "undefined") {
     }
   });
 
+  // Inicialización del temporizador (siempre plegado y silencioso al cargar/recargar)
+  if (timerToggle) {
+    timerToggle.addEventListener("click", () => {
+      if (isTimerExpanded) {
+        collapseTimerPanel(true);
+      } else {
+        expandTimerPanel();
+      }
+    });
+  }
+
+  if (timerModeStopwatch) {
+    timerModeStopwatch.addEventListener("click", () => {
+      requestModeSwitch("stopwatch");
+    });
+  }
+
+  if (timerModePomodoro) {
+    timerModePomodoro.addEventListener("click", () => {
+      requestModeSwitch("pomodoro");
+    });
+  }
+
+  if (timerActions) {
+    timerActions.addEventListener("click", (event) => {
+      const button =
+        event.target && typeof event.target.closest === "function"
+          ? event.target.closest("[data-timer-action]")
+          : null;
+      if (!button || !timerActions.contains(button)) {
+        return;
+      }
+      handleTimerAction(button.dataset.timerAction);
+    });
+  }
+
+  if (timerConfirmAccept) {
+    timerConfirmAccept.addEventListener("click", () => {
+      if (timerInlineConfirm === null) {
+        return;
+      }
+      if (timerInlineConfirm.type === "switch_mode") {
+        performModeSwitch(timerInlineConfirm.nextMode);
+      } else if (timerInlineConfirm.type === "reset") {
+        performTimerReset();
+      }
+    });
+  }
+
+  if (timerConfirmCancel) {
+    timerConfirmCancel.addEventListener("click", cancelTimerInlineConfirm);
+  }
+
+  if (timerSettingsToggle) {
+    timerSettingsToggle.addEventListener("click", () => {
+      isTimerSettingsOpen = !isTimerSettingsOpen;
+      renderTimerUI(Date.now());
+    });
+  }
+
+  for (const button of timerPresetButtons) {
+    button.addEventListener("click", () => {
+      const presetId = button.dataset ? button.dataset.preset : "";
+      applyTimerPreset(presetId);
+    });
+  }
+
+  for (const field of timerSettingFields) {
+    if (!field.input) {
+      continue;
+    }
+    field.input.addEventListener("blur", () => {
+      commitTimerSettingField(field);
+    });
+    field.input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitTimerSettingField(field);
+      }
+    });
+  }
+
+  if (timerIncludeBreaks) {
+    timerIncludeBreaks.addEventListener("change", handleIncludeBreaksChange);
+  }
+
+  if (timerSoundToggle) {
+    timerSoundToggle.addEventListener("change", handleSoundToggleChange);
+  }
+
+  if (timerTestSoundButton) {
+    timerTestSoundButton.addEventListener("click", () => {
+      playTimerSound("test");
+    });
+  }
+
+  if (timerNotificationsToggle) {
+    timerNotificationsToggle.addEventListener(
+      "change",
+      handleNotificationsToggleChange
+    );
+  }
+
+  if (timerPanel) {
+    timerPanel.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (timerInlineConfirm !== null) {
+        cancelTimerInlineConfirm();
+      } else if (isTimerExpanded) {
+        collapseTimerPanel(true);
+      }
+    });
+  }
+
+  document.addEventListener("visibilitychange", reconcileLiveTimer);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("focus", reconcileLiveTimer);
+    window.addEventListener("pageshow", reconcileLiveTimer);
+  }
+
   // Inicialización al cargar la página
   const initialTheme = resolveEffectiveTheme(
     loadStoredTheme(),
@@ -4406,4 +6919,32 @@ if (typeof document !== "undefined") {
   prepararFechaPorDefecto();
   renderizarTodo(sesiones);
   updateNoteCounter();
+
+  const rawTimerState = readTimerStateSafe();
+  timerState = rawTimerState
+    ? sanitizeTimerState(rawTimerState)
+    : createDefaultTimerState();
+  isTimerExpanded = false;
+  isTimerSettingsOpen = false;
+  timerInlineConfirm = null;
+  reconcileStoredNotificationPermission();
+
+  const initialTimerNowMs = Date.now();
+  const initialTimerCompletion = resolveTimerCompletion(
+    timerState,
+    initialTimerNowMs,
+    { fromReload: true }
+  );
+  if (initialTimerCompletion.completed) {
+    timerState = initialTimerCompletion.nextState;
+    saveTimerStateSafe(timerState);
+    if (initialTimerCompletion.transfer !== null) {
+      applyTimerTransferToForm(initialTimerCompletion.transfer, {
+        moveFocus: false,
+      });
+    }
+    reAnnounceElement(timerLive, initialTimerCompletion.noticeText);
+  }
+  syncTimerTickLoop();
+  renderTimerUI(initialTimerNowMs);
 }

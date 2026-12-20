@@ -277,6 +277,205 @@
         <section class="panel-formulario" aria-labelledby="titulo-formulario">
           <h2 id="titulo-formulario" class="seccion-titulo">Registrar sesión</h2>
 
+          <button
+            type="button"
+            id="timer-toggle"
+            class="timer-toggle"
+            aria-expanded="false"
+            aria-controls="timer-panel"
+          >Usar temporizador</button>
+          <span
+            id="timer-live"
+            class="sr-only"
+            role="status"
+            aria-live="polite"
+          ></span>
+
+          <div
+            id="timer-panel"
+            class="timer-panel"
+            role="region"
+            aria-label="Temporizador de estudio"
+            hidden
+          >
+            <div class="timer-modes" role="group" aria-label="Modo del temporizador">
+              <button
+                type="button"
+                id="timer-mode-stopwatch"
+                class="timer-mode-btn"
+                data-mode="stopwatch"
+                aria-pressed="false"
+              >Cronómetro</button>
+              <button
+                type="button"
+                id="timer-mode-pomodoro"
+                class="timer-mode-btn"
+                data-mode="pomodoro"
+                aria-pressed="true"
+              >Pomodoro</button>
+            </div>
+
+            <div id="timer-phase-row" class="timer-phase-row">
+              <span id="timer-phase-badge" class="timer-phase-badge">Estudio</span>
+              <span id="timer-round-indicator" class="timer-round-indicator">Ronda 1 de 4</span>
+            </div>
+
+            <p id="timer-display" class="timer-display">25:00</p>
+
+            <div id="timer-progress" class="timer-progress" aria-hidden="true">
+              <div id="timer-progress-fill" class="timer-progress-fill"></div>
+            </div>
+
+            <div id="timer-actions" class="timer-actions">
+              <button
+                type="button"
+                class="timer-action-btn timer-action-primary"
+                data-timer-action="start"
+              >Iniciar</button>
+            </div>
+
+            <div
+              id="timer-confirm"
+              class="timer-confirm"
+              role="region"
+              aria-label="Confirmar acción del temporizador"
+              hidden
+            >
+              <p id="timer-confirm-text" class="timer-confirm-text"></p>
+              <div class="timer-confirm-actions">
+                <button
+                  type="button"
+                  id="timer-confirm-accept"
+                  class="timer-confirm-btn timer-confirm-accept"
+                ></button>
+                <button
+                  type="button"
+                  id="timer-confirm-cancel"
+                  class="timer-confirm-btn timer-confirm-cancel"
+                ></button>
+              </div>
+            </div>
+
+            <p id="timer-notice" class="timer-notice" hidden></p>
+            <p id="timer-storage-notice" class="timer-storage-notice" role="status" hidden></p>
+            <p id="timer-audio-notice" class="timer-alert-notice" role="status" hidden></p>
+            <p id="timer-notification-notice" class="timer-alert-notice" role="status" hidden></p>
+
+            <div class="timer-settings">
+              <button
+                type="button"
+                id="timer-settings-toggle"
+                class="timer-settings-toggle"
+                aria-expanded="false"
+                aria-controls="timer-settings-panel"
+              >Personalizar</button>
+
+              <div id="timer-settings-panel" class="timer-settings-panel" hidden>
+                <div id="timer-pomodoro-settings" class="timer-pomodoro-settings">
+                  <div class="timer-presets" role="group" aria-label="Atajos rápidos de Pomodoro">
+                    <button
+                      type="button"
+                      id="timer-preset-25-5"
+                      class="timer-preset-btn"
+                      data-preset="25-5"
+                      aria-pressed="true"
+                    >25 / 5</button>
+                    <button
+                      type="button"
+                      id="timer-preset-50-10"
+                      class="timer-preset-btn"
+                      data-preset="50-10"
+                      aria-pressed="false"
+                    >50 / 10</button>
+                    <button
+                      type="button"
+                      id="timer-preset-15-3"
+                      class="timer-preset-btn"
+                      data-preset="15-3"
+                      aria-pressed="false"
+                    >15 / 3</button>
+                  </div>
+
+                  <div class="timer-field">
+                    <label for="timer-study-minutes">Estudio (min)</label>
+                    <input
+                      type="text"
+                      id="timer-study-minutes"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      value="25"
+                      aria-describedby="timer-study-minutes-error"
+                    />
+                    <p id="timer-study-minutes-error" class="timer-field-error" role="alert" hidden></p>
+                  </div>
+
+                  <label class="timer-checkbox-row" for="timer-include-breaks">
+                    <input type="checkbox" id="timer-include-breaks" checked />
+                    <span>Incluir descansos</span>
+                  </label>
+
+                  <div class="timer-field">
+                    <label for="timer-short-break-minutes">Descanso corto (min)</label>
+                    <input
+                      type="text"
+                      id="timer-short-break-minutes"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      value="5"
+                      aria-describedby="timer-short-break-minutes-error"
+                    />
+                    <p id="timer-short-break-minutes-error" class="timer-field-error" role="alert" hidden></p>
+                  </div>
+
+                  <div class="timer-field">
+                    <label for="timer-long-break-minutes">Descanso largo (min)</label>
+                    <input
+                      type="text"
+                      id="timer-long-break-minutes"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      value="15"
+                      aria-describedby="timer-long-break-minutes-error"
+                    />
+                    <p id="timer-long-break-minutes-error" class="timer-field-error" role="alert" hidden></p>
+                  </div>
+
+                  <div class="timer-field">
+                    <label for="timer-rounds">Rondas antes del descanso largo</label>
+                    <input
+                      type="text"
+                      id="timer-rounds"
+                      inputmode="numeric"
+                      autocomplete="off"
+                      value="4"
+                      aria-describedby="timer-rounds-error"
+                    />
+                    <p id="timer-rounds-error" class="timer-field-error" role="alert" hidden></p>
+                  </div>
+                </div>
+
+                <div class="timer-alert-settings">
+                  <div class="timer-sound-row">
+                    <label class="timer-checkbox-row" for="timer-sound-toggle">
+                      <input type="checkbox" id="timer-sound-toggle" />
+                      <span>Sonido al terminar</span>
+                    </label>
+                    <button
+                      type="button"
+                      id="timer-test-sound"
+                      class="timer-test-sound-btn"
+                    >Probar sonido</button>
+                  </div>
+
+                  <label class="timer-checkbox-row" for="timer-notifications-toggle">
+                    <input type="checkbox" id="timer-notifications-toggle" />
+                    <span>Notificación del navegador</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <form id="formulario-sesion" class="formulario" novalidate>
             <div class="campo">
               <label for="fecha">Fecha (día/mes/año)</label>
