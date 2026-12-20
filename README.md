@@ -1,8 +1,8 @@
 # MyStudyDiaryAI (Study Diary)
 
-> ✅ **Status:** Day 3 completed — functional static web app with a weekly study goal, activity heatmap, dark mode, and unit tests.
+> ✅ **Status:** Active — functional static web app with streaks, weekly study goal, activity heatmap, dark mode, session notes, inline edit/delete, topic breakdown with history filtering, a customizable study timer/Pomodoro, and automated unit tests.
 
-A static web app designed to log study sessions, track current and best streaks, view weekly and monthly summaries, follow a weekly study goal, visualize the last 12 weeks in an activity heatmap, and switch between light and dark themes to stay motivated.
+A static web app designed to log study sessions, track current and best streaks, view weekly and monthly summaries, follow a weekly study goal, visualize the last 12 weeks in an activity heatmap, break down time by topic, time sessions with a built-in stopwatch or Pomodoro, and switch between light and dark themes to stay motivated.
 
 This is my first hands-on project for the **AI Development Course**, built with an AI-assisted software engineering workflow (rather than *vibe coding*).
 
@@ -14,15 +14,19 @@ This is my first hands-on project for the **AI Development Course**, built with 
 - **Weekly study goal:** Set, edit, or remove an integer weekly goal (`1`–`10080` min) integrated in the hero header, showing `<studied> / <goal> min`, floored integer percentage, accessible progress bar (`0`–`100 %`), remaining or extra minutes (`+X min`), shared achievement style when met or exceeded, live updates even while editing without losing drafts, inline validation, keyboard support (`Enter`, scoped `Escape`), resilient error handling, and automatic Monday reset in local time.
 - **Activity heatmap (last 12 weeks):** `12 × 7` grid (`84` days, Monday to Sunday) with 5 fixed daily intensity levels (`0`, `<30`, `30–59`, `60–119`, `120+ min`), visually distinct future days with a dashed border, highlighted current day, legend, and accessible day details on hover, focus, or tap.
 - **Dark mode & accessible theme switch:** Follows the OS/browser theme on first visit (falling back to light) and tracks live system changes until a manual choice is saved. Compact top-right slider switch (`role="switch"`, sun/moon icons, keyboard `Enter`/`Space` support) persists the manual choice independently and overrides subsequent OS changes. Features a soft petrol-teal dark palette with WCAG AA contrast, dark-adapted heatmap levels and today outline, `color-scheme` and dynamic `<meta name="theme-color">`, anti-flash inline `<head>` script, brief `150 ms` interruptible transition respecting `prefers-reduced-motion: reduce`, `forced-colors` support, and full UI state preservation when switching.
+- **Session notes & optional 30-day cleanup:** Optional multiline notes (up to `280` UTF-16 code units with live counter, near-limit/limit feedback, expandable view in history, and an opt-in checkbox to automatically clear stored notes after `30` days without opening the app).
+- **Inline session editing & deletion:** Edit date, topic, minutes, and note directly inside each history row with inline validation, unsaved-change indicators, and scoped `Escape`; delete sessions with inline confirmation, accessible focus restoration, and read-error protection so corrupted storage is never overwritten.
+- **Topic breakdown & history filter:** Dedicated panel with period filters (`1 semana`, `Mes actual`, `3 meses`, `Todo`), proportional bars, Spanish case-/accent-insensitive topic grouping, and click-to-filter history kept in sync across edits and deletions.
+- **Study timer & Pomodoro:** Collapsible panel (always collapsed on load and reload with a live state summary in its toggle) supporting **Stopwatch** (up to `24 h`) and customizable **Pomodoro** (presets `25 / 5`, `50 / 10`, `15 / 3`, optional breaks, rounds before long break, and queued mid-cycle changes), half-up rounding from `30 s`, selective transfer to the form preserving topic and note, real-time tab title/live announcements, synthesized local sound alert, and opt-in browser notifications with graceful `file://` fallback.
 - **Session history:** Sessions ordered from most recent to oldest (within the same day, the latest added appears first).
-- **Local persistence:** Saved in `localStorage` across three separate keys — `diario-estudio-sesiones` (sessions), `diario-estudio-objetivo-semanal` (weekly study goal), and `diario-estudio-tema` (manual theme preference) — with no server or database required, preserving backwards compatibility so saved sessions are never lost.
+- **Local persistence:** Saved in `localStorage` across separate keys — `diario-estudio-sesiones` (sessions), `diario-estudio-objetivo-semanal` (weekly study goal), `diario-estudio-tema` (manual theme preference), `diario-estudio-notas-limpieza-30d` (30-day note cleanup option), `diario-estudio-ultima-visita` (last local visit date), and `diario-estudio-temporizador` (timer/Pomodoro state and preferences) — with no server or database required, preserving backwards compatibility so saved sessions are never lost.
 
 ## 🛠️ Tech Stack
 
 - **Vanilla HTML5, CSS3, and JavaScript:** Zero frameworks, external libraries, or build steps.
 - **Responsive design:** Petrol-teal study notebook aesthetic with light and dark themes, adapted from mobile (`320 px` / `375 px`) to a two-column desktop layout.
 - **Direct execution (`file://`):** No ES modules or local file `fetch` calls — opens directly by double-clicking `index.html`.
-- **Automated tests:** `50` pure-logic unit tests using Node's built-in test runner (`node --test`) with zero external dependencies.
+- **Automated tests:** `211` pure-logic unit tests (`71` suites) using Node's built-in test runner (`node --test`) with zero external dependencies.
 
 ## 📂 Project Structure
 
@@ -32,11 +36,15 @@ MyStudyDiaryAI/
 ├── README.md                 # Project documentation
 ├── index.html                # Web structure and anti-flash initial theme script
 ├── styles.css                # Light/dark theming, transitions, and responsive layout
-├── app.js                    # Local dates, streaks, weekly goal, heatmap, theme switch, and localStorage persistence
+├── app.js                    # Local dates, streaks, weekly goal, heatmap, notes, inline edit/delete, topic breakdown, timer/Pomodoro, theme switch, and localStorage persistence
 └── tests/
-    ├── heatmap.test.js       # Heatmap and local-date unit tests
-    ├── weekly-goal.test.js   # Weekly study goal unit tests
-    └── dark-mode.test.js     # Theme normalization and toggle unit tests
+    ├── dark-mode.test.js            # Theme normalization and toggle unit tests
+    ├── edit-delete-sessions.test.js # Inline edit, delete, and focus unit tests
+    ├── heatmap.test.js              # Heatmap and local-date unit tests
+    ├── session-notes.test.js        # Multiline notes and 30-day cleanup unit tests
+    ├── study-timer.test.js          # Stopwatch and Pomodoro timer unit tests
+    ├── topic-breakdown.test.js      # Topic grouping, periods, and filter unit tests
+    └── weekly-goal.test.js          # Weekly study goal unit tests
 ```
 
 ## 💻 How to Use

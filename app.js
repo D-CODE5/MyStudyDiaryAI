@@ -3720,6 +3720,8 @@ if (typeof document !== "undefined") {
 
     const datePicker = document.createElement("input");
     datePicker.type = "date";
+    datePicker.id = `${idPrefix}-fecha-picker`;
+    datePicker.name = `${idPrefix}-fecha-picker`;
     datePicker.className = "fecha-picker-oculto";
     datePicker.setAttribute("tabindex", "-1");
     datePicker.setAttribute("aria-hidden", "true");
@@ -4156,7 +4158,7 @@ if (typeof document !== "undefined") {
       storageDegradedNotice = document.createElement("p");
       storageDegradedNotice.id = "sessions-storage-notice";
       storageDegradedNotice.className = "sessions-storage-notice";
-      storageDegradedNotice.setAttribute("role", "status");
+      storageDegradedNotice.setAttribute("role", "alert");
       storageDegradedNotice.textContent = SESSION_STORAGE_DEGRADED_NOTICE;
     }
 
