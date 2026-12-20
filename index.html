@@ -233,8 +233,34 @@
       </section>
 
       <section id="panel-desglose" class="panel-desglose" aria-labelledby="titulo-desglose">
-        <div class="desglose-cabecera">
-          <h2 id="titulo-desglose" class="seccion-titulo" tabindex="-1">Desglose por tema</h2>
+        <h2 class="desglose-heading">
+          <button
+            type="button"
+            id="desglose-toggle"
+            class="desglose-toggle"
+            aria-expanded="false"
+            aria-controls="desglose-cuerpo"
+          >
+            <span id="titulo-desglose" class="seccion-titulo desglose-titulo">Desglose por tema</span>
+            <span id="desglose-resumen" class="desglose-resumen">0 min · 0 sesiones</span>
+            <span id="desglose-filtro-marca" class="desglose-filtro-marca" hidden></span>
+            <svg
+              class="desglose-chevron"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+        </h2>
+        <div id="desglose-cuerpo" class="desglose-cuerpo" hidden>
           <div class="desglose-periodos" role="group" aria-label="Periodo del desglose">
             <button
               type="button"
@@ -261,10 +287,9 @@
               aria-pressed="false"
             >Todo</button>
           </div>
+          <p id="desglose-estado" class="desglose-estado" hidden></p>
+          <ul id="desglose-lista" class="desglose-lista" hidden></ul>
         </div>
-        <p id="desglose-resumen" class="desglose-resumen">0 min · 0 sesiones</p>
-        <p id="desglose-estado" class="desglose-estado" hidden></p>
-        <ul id="desglose-lista" class="desglose-lista" hidden></ul>
         <span
           id="desglose-live"
           class="sr-only"
@@ -274,22 +299,77 @@
       </section>
 
       <div class="cuaderno">
-        <section class="panel-formulario" aria-labelledby="titulo-formulario">
-          <h2 id="titulo-formulario" class="seccion-titulo">Registrar sesión</h2>
-
-          <button
-            type="button"
-            id="timer-toggle"
-            class="timer-toggle"
-            aria-expanded="false"
-            aria-controls="timer-panel"
-          >Usar temporizador</button>
+        <div id="register-session-block" class="register-session-block">
+          <div class="register-session-header">
+            <button
+              type="button"
+              id="register-session-toggle"
+              class="boton register-session-toggle"
+              aria-expanded="false"
+              aria-controls="register-session-panel"
+            >Registrar sesión</button>
+            <div
+              id="session-saved-notice"
+              class="session-saved-notice"
+              hidden
+            >
+              <span id="session-saved-notice-text" class="session-saved-notice-text">Sesión guardada.</span>
+              <button
+                type="button"
+                id="session-saved-quick-btn"
+                class="session-saved-quick-btn"
+                hidden
+              ></button>
+              <button
+                type="button"
+                id="session-saved-notice-close"
+                class="notes-cleanup-close"
+                aria-label="Cerrar aviso"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <span
+            id="register-session-live"
+            class="sr-only"
+            role="status"
+            aria-live="polite"
+          ></span>
           <span
             id="timer-live"
             class="sr-only"
             role="status"
             aria-live="polite"
           ></span>
+
+          <section
+            id="register-session-panel"
+            class="panel-formulario"
+            role="region"
+            aria-labelledby="register-session-toggle"
+            hidden
+          >
+            <button
+              type="button"
+              id="timer-toggle"
+              class="timer-toggle"
+              aria-expanded="false"
+              aria-controls="timer-panel"
+            >Usar temporizador</button>
 
           <div
             id="timer-panel"
@@ -573,16 +653,60 @@
 
             <button type="submit" class="boton">Guardar sesión</button>
           </form>
-        </section>
+          </section>
+        </div>
 
         <section class="panel-historial" aria-labelledby="titulo-sesiones">
           <div class="historial-cabecera">
             <h2 id="titulo-sesiones" class="seccion-titulo" tabindex="-1">Historial de sesiones</h2>
-            <label class="notes-cleanup-option" for="notes-cleanup-toggle">
-              <input type="checkbox" id="notes-cleanup-toggle" />
-              <span>Eliminar notas tras 30 días sin entrar</span>
-            </label>
+            <div id="historial-rango-grupo" class="historial-rango-grupo">
+              <div class="historial-rango-control">
+                <label for="historial-rango-select" class="historial-rango-label">Mostrar:</label>
+                <select id="historial-rango-select" class="historial-rango-select">
+                  <option value="today">Hoy</option>
+                </select>
+              </div>
+              <p id="historial-rango-pausa" class="historial-rango-pausa" hidden>En pausa mientras filtras por tema.</p>
+            </div>
           </div>
+          <div
+            id="historial-rango-aviso"
+            class="historial-rango-aviso"
+            hidden
+          >
+            <span id="historial-rango-aviso-text" class="historial-rango-aviso-text"></span>
+            <button
+              type="button"
+              id="historial-rango-aviso-close"
+              class="notes-cleanup-close"
+              aria-label="Cerrar aviso"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <span
+            id="historial-live"
+            class="sr-only"
+            role="status"
+            aria-live="polite"
+          ></span>
+          <label class="notes-cleanup-option" for="notes-cleanup-toggle">
+            <input type="checkbox" id="notes-cleanup-toggle" />
+            <span>Eliminar notas tras 30 días sin entrar</span>
+          </label>
           <div
             id="notes-cleanup-notice"
             class="notes-cleanup-notice"
@@ -621,13 +745,22 @@
               class="historial-filtro-limpiar"
             >Limpiar filtro</button>
           </div>
+          <div id="historial-rango-vacio" class="historial-rango-vacio" hidden>
+            <p id="historial-rango-vacio-texto" class="historial-rango-vacio-texto">No hay sesiones registradas hoy.</p>
+            <button
+              type="button"
+              id="historial-rango-rapido"
+              class="historial-rango-rapido"
+              hidden
+            ></button>
+          </div>
           <div id="historial-filtro-vacio" class="historial-filtro-vacio" hidden>
             <p id="historial-filtro-vacio-texto" class="historial-filtro-vacio-texto"></p>
             <button
               type="button"
               id="historial-filtro-ver-todas"
               class="historial-filtro-ver-todas"
-            >Ver todas las sesiones</button>
+            >Quitar filtro</button>
           </div>
           <p id="estado-vacio" class="estado-vacio">
             Todavía no hay sesiones registradas. Apunta la primera para empezar tu racha.

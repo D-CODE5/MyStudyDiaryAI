@@ -172,6 +172,47 @@ const TIMER_VALID_PENDING_NOTICES = new Set([
   "limit_reached",
 ]);
 const TIMER_MAX_PENDING_NOTICE_LENGTH = 300;
+const HISTORY_RANGE_TODAY = "today";
+const HISTORY_RANGE_30_DAYS = "30days";
+const HISTORY_RANGE_6_MONTHS = "6months";
+const HISTORY_RANGE_REVIEW = "review";
+const HISTORY_RANGE_YEAR_PREFIX = "year:";
+const HISTORY_RANGE_LABELS = {
+  [HISTORY_RANGE_TODAY]: "Hoy",
+  [HISTORY_RANGE_30_DAYS]: "Últimos 30 días",
+  [HISTORY_RANGE_6_MONTHS]: "Últimos 6 meses",
+  [HISTORY_RANGE_REVIEW]: "Por revisar (futuras o inválidas)",
+};
+const HISTORY_EMPTY_TODAY_TEXT = "No hay sesiones registradas hoy.";
+const HISTORY_RANGE_PAUSED_TEXT = "En pausa mientras filtras por tema.";
+const HISTORY_SESSION_SAVED_TEXT = "Sesión guardada.";
+const HISTORY_SESSION_SAVED_OUTSIDE_ANNOUNCEMENT =
+  "Sesión guardada. Queda fuera del periodo actual.";
+const TOPIC_FILTER_CLEAR_EMPTY_LABEL = "Quitar filtro";
+const TIMER_BREAK_READY_LABEL = "Temporizador · Descanso listo";
+const REGISTER_BUTTON_LABELS = {
+  closedIdle: {
+    label: "Registrar sesión",
+    ariaLabel: "Registrar sesión",
+  },
+  closedDraft: {
+    label: "Registrar sesión · Borrador",
+    ariaLabel: "Registrar sesión (borrador sin guardar)",
+  },
+  closedTimer: {
+    label: "Registrar sesión · Temporizador",
+    ariaLabel: "Registrar sesión (temporizador activo o pendiente)",
+  },
+  closedDraftAndTimer: {
+    label: "Registrar sesión · Temporizador",
+    ariaLabel:
+      "Registrar sesión (borrador sin guardar y temporizador activo o pendiente)",
+  },
+  open: {
+    label: "Ocultar registro",
+    ariaLabel: "Ocultar formulario de registro de sesión",
+  },
+};
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -1424,7 +1465,12 @@ function getComputableSessionForBreakdown(rawSession, today) {
   }
 
   const date = typeof rawSession.date === "string" ? rawSession.date : rawSession.fecha;
-  if (typeof date !== "string" || !isValidIsoDate(date) || date > today) {
+  if (
+    typeof date !== "string" ||
+    !isValidIsoDate(date) ||
+    date < SESSION_MIN_ISO_DATE ||
+    date > today
+  ) {
     return null;
   }
 
@@ -2410,6 +2456,9 @@ function getTimerCollapsedLabel(state, nowMs) {
   ) {
     return "Temporizador · Límite 24 h";
   }
+  if (state.status === "break_ready") {
+    return TIMER_BREAK_READY_LABEL;
+  }
 
   return "Usar temporizador";
 }
@@ -2706,6 +2755,458 @@ function getTimerAudioPattern(kind) {
   return [];
 }
 
+// --- Organización visual de la pantalla principal (008) ---
+
+/**
+ * Returns inclusive local "YYYY-MM-DD" bounds for a history dropdown range key.
+ * Uses local calendar arithmetic (setDate for 30 days, integer months for 6 months).
+ */
+function getHistoryRangeBounds(rangeValue, today) {
+  if (!isValidIsoDate(today) || typeof rangeValue !== "string") {
+    return null;
+  }
+
+  if (rangeValue === HISTORY_RANGE_TODAY) {
+    return { startDate: today, endDate: today };
+  }
+
+  if (rangeValue === HISTORY_RANGE_30_DAYS) {
+    const cursor = crearFechaLocal(today);
+    cursor.setDate(cursor.getDate() - 29);
+    return { startDate: obtenerFechaLocal(cursor), endDate: today };
+  }
+
+  if (rangeValue === HISTORY_RANGE_6_MONTHS) {
+    const [year, month] = today.split("-").map(Number);
+    const zeroBasedMonth = month - 1 - 5;
+    const startYear = year + Math.floor(zeroBasedMonth / 12);
+    const startMonth = ((zeroBasedMonth % 12) + 12) % 12 + 1;
+    const startDate = `${String(startYear).padStart(4, "0")}-${String(startMonth).padStart(2, "0")}-01`;
+    return { startDate, endDate: today };
+  }
+
+  if (rangeValue === HISTORY_RANGE_REVIEW) {
+    return { startDate: null, endDate: null, isReview: true };
+  }
+
+  if (rangeValue.startsWith(HISTORY_RANGE_YEAR_PREFIX)) {
+    const yearText = rangeValue.slice(HISTORY_RANGE_YEAR_PREFIX.length);
+    if (!/^\d{4}$/.test(yearText)) {
+      return null;
+    }
+    const year = Number(yearText);
+    if (year < SESSION_MIN_YEAR) {
+      return null;
+    }
+    return {
+      startDate: `${yearText}-01-01`,
+      endDate: yearText === today.slice(0, 4) ? today : `${yearText}-12-31`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Returns true if a raw stored session is computable in local history ranges
+ * (strict valid YYYY-MM-DD >= 1900-01-01 and <= today, non-empty string topic, numeric minutes >= 0.01).
+ */
+function isComputableSessionForHistory(rawSession, today) {
+  return getComputableSessionForBreakdown(rawSession, today) !== null;
+}
+
+/**
+ * Returns the exact Spanish dropdown label for a history range key, or "" if invalid.
+ */
+function getHistoryRangeLabel(rangeValue) {
+  if (typeof rangeValue !== "string") {
+    return "";
+  }
+  if (Object.prototype.hasOwnProperty.call(HISTORY_RANGE_LABELS, rangeValue)) {
+    return HISTORY_RANGE_LABELS[rangeValue];
+  }
+  if (rangeValue.startsWith(HISTORY_RANGE_YEAR_PREFIX)) {
+    const yearText = rangeValue.slice(HISTORY_RANGE_YEAR_PREFIX.length);
+    if (/^\d{4}$/.test(yearText)) {
+      return yearText;
+    }
+  }
+  return "";
+}
+
+/**
+ * Returns the exact Spanish quick-action button label for jumping to a history range.
+ */
+function getHistoryQuickActionLabel(rangeValue) {
+  if (typeof rangeValue !== "string") {
+    return "";
+  }
+  if (rangeValue === HISTORY_RANGE_TODAY) {
+    return "Ver hoy";
+  }
+  if (rangeValue === HISTORY_RANGE_30_DAYS) {
+    return "Ver últimos 30 días";
+  }
+  if (rangeValue === HISTORY_RANGE_6_MONTHS) {
+    return "Ver últimos 6 meses";
+  }
+  if (rangeValue === HISTORY_RANGE_REVIEW) {
+    return "Ver sesiones por revisar";
+  }
+  if (rangeValue.startsWith(HISTORY_RANGE_YEAR_PREFIX)) {
+    const yearText = rangeValue.slice(HISTORY_RANGE_YEAR_PREFIX.length);
+    if (/^\d{4}$/.test(yearText)) {
+      return `Ver ${yearText}`;
+    }
+  }
+  return "";
+}
+
+/**
+ * Resolves the original raw session for a history record when available,
+ * falling back to the normalized record.session if rawSessions is omitted.
+ */
+function resolveRawSessionForRecord(record, rawSessions) {
+  if (
+    Array.isArray(rawSessions) &&
+    Number.isInteger(record.rawIndex) &&
+    record.rawIndex >= 0 &&
+    record.rawIndex < rawSessions.length
+  ) {
+    return rawSessions[record.rawIndex];
+  }
+  return record.session;
+}
+
+/**
+ * Builds the dynamic history dropdown options for an explicit local today date.
+ * Always includes "Hoy", never includes "Todo", and only adds ranges that reveal extra sessions.
+ */
+function getHistoryRangeOptions(records, rawSessions, today) {
+  const options = [
+    {
+      value: HISTORY_RANGE_TODAY,
+      label: HISTORY_RANGE_LABELS[HISTORY_RANGE_TODAY],
+    },
+  ];
+  if (!Array.isArray(records) || !isValidIsoDate(today)) {
+    return options;
+  }
+
+  const bounds30 = getHistoryRangeBounds(HISTORY_RANGE_30_DAYS, today);
+  const bounds6 = getHistoryRangeBounds(HISTORY_RANGE_6_MONTHS, today);
+  let has30DaysExtra = false;
+  let has6MonthsExtra = false;
+  let hasReview = false;
+  const years = new Set();
+
+  for (const record of records) {
+    if (!record || typeof record !== "object") {
+      continue;
+    }
+    const rawSession = resolveRawSessionForRecord(record, rawSessions);
+    const computable = getComputableSessionForBreakdown(rawSession, today);
+    if (!computable) {
+      hasReview = true;
+      continue;
+    }
+
+    const date = computable.date;
+    years.add(Number(date.slice(0, 4)));
+
+    if (date >= bounds30.startDate && date < today) {
+      has30DaysExtra = true;
+    } else if (date >= bounds6.startDate && date < bounds30.startDate) {
+      has6MonthsExtra = true;
+    }
+  }
+
+  if (has30DaysExtra) {
+    options.push({
+      value: HISTORY_RANGE_30_DAYS,
+      label: HISTORY_RANGE_LABELS[HISTORY_RANGE_30_DAYS],
+    });
+  }
+
+  if (has6MonthsExtra) {
+    options.push({
+      value: HISTORY_RANGE_6_MONTHS,
+      label: HISTORY_RANGE_LABELS[HISTORY_RANGE_6_MONTHS],
+    });
+  }
+
+  const sortedYears = [...years].sort((a, b) => b - a);
+  for (const year of sortedYears) {
+    options.push({
+      value: `${HISTORY_RANGE_YEAR_PREFIX}${year}`,
+      label: String(year),
+    });
+  }
+
+  if (hasReview) {
+    options.push({
+      value: HISTORY_RANGE_REVIEW,
+      label: HISTORY_RANGE_LABELS[HISTORY_RANGE_REVIEW],
+    });
+  }
+
+  return options;
+}
+
+/**
+ * Returns true if rangeValue is currently present in the available dropdown options.
+ */
+function isHistoryRangeValid(rangeValue, options) {
+  return (
+    typeof rangeValue === "string" &&
+    Array.isArray(options) &&
+    options.some((opt) => opt && opt.value === rangeValue)
+  );
+}
+
+/**
+ * Checks whether a history record belongs to rangeValue using its original saved raw session.
+ */
+function isRecordInHistoryRange(record, rawSessions, rangeValue, today) {
+  if (
+    !record ||
+    typeof record !== "object" ||
+    typeof rangeValue !== "string" ||
+    !isValidIsoDate(today)
+  ) {
+    return false;
+  }
+
+  const rawSession = resolveRawSessionForRecord(record, rawSessions);
+  if (rangeValue === HISTORY_RANGE_REVIEW) {
+    return !isComputableSessionForHistory(rawSession, today);
+  }
+
+  const bounds = getHistoryRangeBounds(rangeValue, today);
+  if (!bounds || bounds.isReview) {
+    return false;
+  }
+
+  const computable = getComputableSessionForBreakdown(rawSession, today);
+  if (!computable) {
+    return false;
+  }
+
+  return computable.date >= bounds.startDate && computable.date <= bounds.endDate;
+}
+
+/**
+ * Filters history records to those visible under rangeValue for an explicit local today date.
+ */
+function filterSessionRecordsByRange(records, rawSessions, rangeValue, today) {
+  if (!Array.isArray(records)) {
+    return [];
+  }
+  return records.filter((record) =>
+    isRecordInHistoryRange(record, rawSessions, rangeValue, today)
+  );
+}
+
+/**
+ * Returns the next available range after "Hoy" following the fixed priority order:
+ * 30days -> 6months -> most recent concrete year -> review.
+ */
+function getNextAvailableHistoryRange(options) {
+  if (!Array.isArray(options)) {
+    return null;
+  }
+
+  const candidates = options.filter(
+    (opt) => opt && typeof opt.value === "string" && opt.value !== HISTORY_RANGE_TODAY
+  );
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const byPriority = (value) => {
+    if (value === HISTORY_RANGE_30_DAYS) {
+      return { rank: 0, year: 0 };
+    }
+    if (value === HISTORY_RANGE_6_MONTHS) {
+      return { rank: 1, year: 0 };
+    }
+    if (value.startsWith(HISTORY_RANGE_YEAR_PREFIX)) {
+      const yearText = value.slice(HISTORY_RANGE_YEAR_PREFIX.length);
+      if (/^\d{4}$/.test(yearText)) {
+        const year = Number(yearText);
+        if (year >= SESSION_MIN_YEAR) {
+          return { rank: 2, year };
+        }
+      }
+    }
+    if (value === HISTORY_RANGE_REVIEW) {
+      return { rank: 3, year: 0 };
+    }
+    return null;
+  };
+
+  let best = null;
+  let bestScore = null;
+  for (const opt of candidates) {
+    const score = byPriority(opt.value);
+    if (!score) {
+      continue;
+    }
+    if (
+      !bestScore ||
+      score.rank < bestScore.rank ||
+      (score.rank === bestScore.rank && score.year > bestScore.year)
+    ) {
+      best = opt;
+      bestScore = score;
+    }
+  }
+
+  if (!best) {
+    return null;
+  }
+
+  return {
+    value: best.value,
+    label: best.label || getHistoryRangeLabel(best.value),
+    quickActionLabel: getHistoryQuickActionLabel(best.value),
+  };
+}
+
+/**
+ * Returns the shortest history range containing a computable local ISO date.
+ */
+function getShortestRangeContainingDate(isoDate, today) {
+  if (
+    !isValidIsoDate(today) ||
+    !isValidIsoDate(isoDate) ||
+    isoDate < SESSION_MIN_ISO_DATE ||
+    isoDate > today
+  ) {
+    return null;
+  }
+
+  const bounds30 = getHistoryRangeBounds(HISTORY_RANGE_30_DAYS, today);
+  const bounds6 = getHistoryRangeBounds(HISTORY_RANGE_6_MONTHS, today);
+
+  let value;
+  if (isoDate === today) {
+    value = HISTORY_RANGE_TODAY;
+  } else if (isoDate >= bounds30.startDate) {
+    value = HISTORY_RANGE_30_DAYS;
+  } else if (isoDate >= bounds6.startDate) {
+    value = HISTORY_RANGE_6_MONTHS;
+  } else {
+    value = `${HISTORY_RANGE_YEAR_PREFIX}${isoDate.slice(0, 4)}`;
+  }
+
+  return {
+    value,
+    label: getHistoryRangeLabel(value),
+    quickActionLabel: getHistoryQuickActionLabel(value),
+  };
+}
+
+/**
+ * Formats the polite live-region announcement after changing the history range dropdown.
+ */
+function formatHistoryRangeChangeAnnouncement(rangeLabel, count) {
+  const safeCount = Number.isFinite(count) && count > 0 ? count : 0;
+  return `Mostrando: ${rangeLabel}. ${formatSessionCountSpanish(safeCount)}.`;
+}
+
+/**
+ * Formats the notice shown when the previously selected history range becomes empty/invalid.
+ */
+function formatHistoryRangeLostNotice(rangeLabel) {
+  return `El periodo «${rangeLabel}» ya no tiene sesiones. Mostrando hoy.`;
+}
+
+/**
+ * Formats the polite announcement when clearing the topic filter under the 008 history range model.
+ */
+function formatFilterClearedForRangeAnnouncement(rangeLabel, count) {
+  if (!Number.isFinite(count) || count <= 0) {
+    return "Filtro quitado. No hay sesiones registradas.";
+  }
+  return `Filtro quitado. Mostrando «${rangeLabel}» (${formatSessionCountSpanish(count)}).`;
+}
+
+/**
+ * Returns true if the register form holds an unsaved draft in memory.
+ * Whitespace-only text fields and an untouched preloaded date (even after midnight) are not drafts.
+ */
+function hasUnsavedRegisterDraft(draft = {}) {
+  const input = draft && typeof draft === "object" ? draft : {};
+  const hasText = (value) => typeof value === "string" && value.trim().length > 0;
+
+  if (
+    hasText(input.topicValue) ||
+    hasText(input.minutesValue) ||
+    hasText(input.noteValue) ||
+    input.hasPendingTimerTransfer === true
+  ) {
+    return true;
+  }
+
+  if (input.isDateTouched === true) {
+    const parsed = parseEditableSpanishDate(input.currentDateText);
+    if (
+      parsed.status !== "ok" ||
+      !isValidIsoDate(input.today) ||
+      parsed.iso !== input.today
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns true when the timer state is active, paused, break_ready, limit_reached,
+ * or has an unacknowledged pending notice that should auto-open "Registrar sesión" on load.
+ */
+function shouldAutoOpenRegisterForTimer(timerState) {
+  if (!timerState || typeof timerState !== "object") {
+    return false;
+  }
+  if (
+    timerState.status === "running" ||
+    timerState.status === "paused" ||
+    timerState.status === "break_ready" ||
+    timerState.status === "limit_reached"
+  ) {
+    return true;
+  }
+  return (
+    typeof timerState.pendingNotice === "string" &&
+    timerState.pendingNotice.length > 0
+  );
+}
+
+/**
+ * Returns the exact visible label and ariaLabel for the main register toggle button.
+ */
+function getRegisterButtonState(options = {}) {
+  const input = options && typeof options === "object" ? options : {};
+  if (input.isOpen) {
+    return { ...REGISTER_BUTTON_LABELS.open };
+  }
+  const hasDraft = Boolean(input.hasDraft);
+  const hasTimer = Boolean(input.hasActiveOrPendingTimer);
+  if (hasDraft && hasTimer) {
+    return { ...REGISTER_BUTTON_LABELS.closedDraftAndTimer };
+  }
+  if (hasTimer) {
+    return { ...REGISTER_BUTTON_LABELS.closedTimer };
+  }
+  if (hasDraft) {
+    return { ...REGISTER_BUTTON_LABELS.closedDraft };
+  }
+  return { ...REGISTER_BUTTON_LABELS.closedIdle };
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -2832,6 +3333,35 @@ if (typeof module !== "undefined" && module.exports) {
     shouldConfirmReset,
     getTimerNotificationContent,
     getTimerAudioPattern,
+    HISTORY_RANGE_TODAY,
+    HISTORY_RANGE_30_DAYS,
+    HISTORY_RANGE_6_MONTHS,
+    HISTORY_RANGE_REVIEW,
+    HISTORY_RANGE_YEAR_PREFIX,
+    HISTORY_RANGE_LABELS,
+    HISTORY_EMPTY_TODAY_TEXT,
+    HISTORY_RANGE_PAUSED_TEXT,
+    HISTORY_SESSION_SAVED_TEXT,
+    HISTORY_SESSION_SAVED_OUTSIDE_ANNOUNCEMENT,
+    TOPIC_FILTER_CLEAR_EMPTY_LABEL,
+    TIMER_BREAK_READY_LABEL,
+    REGISTER_BUTTON_LABELS,
+    getHistoryRangeBounds,
+    isComputableSessionForHistory,
+    getHistoryRangeLabel,
+    getHistoryQuickActionLabel,
+    getHistoryRangeOptions,
+    isHistoryRangeValid,
+    isRecordInHistoryRange,
+    filterSessionRecordsByRange,
+    getNextAvailableHistoryRange,
+    getShortestRangeContainingDate,
+    formatHistoryRangeChangeAnnouncement,
+    formatHistoryRangeLostNotice,
+    formatFilterClearedForRangeAnnouncement,
+    hasUnsavedRegisterDraft,
+    shouldAutoOpenRegisterForTimer,
+    getRegisterButtonState,
   };
 }
 
@@ -2878,7 +3408,11 @@ if (typeof document !== "undefined") {
   const themeToggle = document.getElementById("theme-toggle");
   const metaThemeColor = document.querySelector('meta[name="theme-color"]');
   const topicBreakdownPanel = document.getElementById("panel-desglose");
-  const topicBreakdownTitle = document.getElementById("titulo-desglose");
+  const topicBreakdownToggle = document.getElementById("desglose-toggle");
+  const topicBreakdownBody = document.getElementById("desglose-cuerpo");
+  const topicBreakdownFilterMark = document.getElementById(
+    "desglose-filtro-marca"
+  );
   const topicBreakdownPeriodButtons = topicBreakdownPanel
     ? Array.from(topicBreakdownPanel.querySelectorAll(".desglose-periodo-btn"))
     : [];
@@ -2887,12 +3421,44 @@ if (typeof document !== "undefined") {
   const topicBreakdownList = document.getElementById("desglose-lista");
   const topicBreakdownLive = document.getElementById("desglose-live");
   const historyTitle = document.getElementById("titulo-sesiones");
+  const historyRangeGroup = document.getElementById("historial-rango-grupo");
+  const historyRangeSelect = document.getElementById("historial-rango-select");
+  const historyRangePausedNote = document.getElementById("historial-rango-pausa");
+  const historyRangeNoticeEl = document.getElementById("historial-rango-aviso");
+  const historyRangeNoticeText = document.getElementById(
+    "historial-rango-aviso-text"
+  );
+  const historyRangeNoticeClose = document.getElementById(
+    "historial-rango-aviso-close"
+  );
+  const historyLive = document.getElementById("historial-live");
+  const historyRangeEmpty = document.getElementById("historial-rango-vacio");
+  const historyRangeEmptyText = document.getElementById(
+    "historial-rango-vacio-texto"
+  );
+  const historyRangeQuickButton = document.getElementById(
+    "historial-rango-rapido"
+  );
   const topicFilterBar = document.getElementById("historial-filtro-barra");
   const topicFilterText = document.getElementById("historial-filtro-texto");
   const topicFilterClearButton = document.getElementById("historial-filtro-limpiar");
   const topicFilterEmpty = document.getElementById("historial-filtro-vacio");
   const topicFilterEmptyText = document.getElementById("historial-filtro-vacio-texto");
   const topicFilterShowAllButton = document.getElementById("historial-filtro-ver-todas");
+  const registerSessionBlock = document.getElementById("register-session-block");
+  const registerSessionToggle = document.getElementById("register-session-toggle");
+  const registerSessionPanel = document.getElementById("register-session-panel");
+  const registerSessionLive = document.getElementById("register-session-live");
+  const sessionSavedNoticeEl = document.getElementById("session-saved-notice");
+  const sessionSavedNoticeText = document.getElementById(
+    "session-saved-notice-text"
+  );
+  const sessionSavedQuickButton = document.getElementById(
+    "session-saved-quick-btn"
+  );
+  const sessionSavedNoticeClose = document.getElementById(
+    "session-saved-notice-close"
+  );
   const timerToggle = document.getElementById("timer-toggle");
   const timerLive = document.getElementById("timer-live");
   const timerPanel = document.getElementById("timer-panel");
@@ -2972,8 +3538,16 @@ if (typeof document !== "undefined") {
   let noteOverflowFrame = null;
   let storageDegradedNotice = null;
   let openRowState = null;
+  let isTopicBreakdownExpanded = false;
+  let lastBreakdownSummaryText = "0 min · 0 sesiones";
   let activeTopicPeriod = TOPIC_BREAKDOWN_DEFAULT_PERIOD;
   let activeTopicFilter = null;
+  let activeHistoryRange = HISTORY_RANGE_TODAY;
+  let historyRangeResetNotice = "";
+  let currentEmptyNextRange = null;
+  let isRegisterSessionOpen = false;
+  let isRegisterDateTouched = false;
+  let sessionSavedNotice = null;
   let timerState = createDefaultTimerState();
   let isTimerExpanded = false;
   let isTimerSettingsOpen = false;
@@ -3004,12 +3578,12 @@ if (typeof document !== "undefined") {
   function createActionIcon(action) {
     const svgNS = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-width", "1.75");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
     svg.setAttribute("aria-hidden", "true");
@@ -3334,6 +3908,14 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    if (pending.type === "range") {
+      applyHistoryRangeChange(pending.rangeValue, {
+        clearSavedNotice: pending.clearSavedNotice !== false,
+        focusSelect: true,
+      });
+      return;
+    }
+
     const targetRecord = findSessionRecord(rawSessions, pending.rawIndex);
     if (!targetRecord) {
       renderizarSesiones(rawSessions);
@@ -3552,7 +4134,12 @@ if (typeof document !== "undefined") {
       const visibleRecordsBefore =
         activeTopicFilter !== null
           ? filterSessionRecordsByTopic(allRecordsBefore, activeTopicFilter.key)
-          : allRecordsBefore;
+          : filterSessionRecordsByRange(
+              allRecordsBefore,
+              rawSessions,
+              activeHistoryRange,
+              obtenerFechaLocal()
+            );
       const orderedRawIndices = visibleRecordsBefore.map(
         (entry) => entry.rawIndex
       );
@@ -3610,10 +4197,13 @@ if (typeof document !== "undefined") {
           renderizarTodo(sesiones);
           reAnnounceElement(
             topicBreakdownLive,
-            formatFilterChangeAnnouncement("clear", "", 0)
+            formatFilterClearedForRangeAnnouncement("", 0)
           );
-          if (inputTema && typeof inputTema.focus === "function") {
-            inputTema.focus();
+          if (
+            registerSessionToggle &&
+            typeof registerSessionToggle.focus === "function"
+          ) {
+            registerSessionToggle.focus();
           }
           return;
         }
@@ -3652,11 +4242,35 @@ if (typeof document !== "undefined") {
         return;
       }
 
-      renderizarTodo(sesiones);
+      const renderResult = renderizarTodo(sesiones);
+      const historyResult = renderResult ? renderResult.historyResult : null;
 
-      if (focusTarget.type === "topic-input") {
-        if (inputTema && typeof inputTema.focus === "function") {
-          inputTema.focus();
+      if (historyResult && historyResult.rangeWasLost) {
+        if (
+          historyRangeSelect &&
+          typeof historyRangeSelect.focus === "function"
+        ) {
+          historyRangeSelect.focus();
+        }
+      } else if (historyResult && historyResult.totalCount === 0) {
+        if (
+          registerSessionToggle &&
+          typeof registerSessionToggle.focus === "function"
+        ) {
+          registerSessionToggle.focus();
+        }
+      } else if (focusTarget.type === "topic-input") {
+        if (
+          historyRangeSelect &&
+          !historyRangeSelect.disabled &&
+          typeof historyRangeSelect.focus === "function"
+        ) {
+          historyRangeSelect.focus();
+        } else if (
+          registerSessionToggle &&
+          typeof registerSessionToggle.focus === "function"
+        ) {
+          registerSessionToggle.focus();
         }
       } else {
         const nextRawIndex =
@@ -4118,7 +4732,32 @@ if (typeof document !== "undefined") {
         }
       }
 
-      renderizarTodo(sesiones);
+      const renderResult = renderizarTodo(sesiones);
+      const historyResult = renderResult ? renderResult.historyResult : null;
+
+      if (
+        activeTopicFilter === null &&
+        historyResult &&
+        historyResult.rangeWasLost
+      ) {
+        if (
+          historyRangeSelect &&
+          typeof historyRangeSelect.focus === "function"
+        ) {
+          historyRangeSelect.focus();
+        }
+        return;
+      }
+
+      if (activeTopicFilter === null && !findRowElement(rawIndex)) {
+        if (
+          historyRangeSelect &&
+          typeof historyRangeSelect.focus === "function"
+        ) {
+          historyRangeSelect.focus();
+        }
+        return;
+      }
 
       const restoredEditButton = findRowActionButton(rawIndex, "edit");
       if (restoredEditButton && typeof restoredEditButton.focus === "function") {
@@ -4952,7 +5591,7 @@ if (typeof document !== "undefined") {
         } catch {
           // Ignore close errors
         }
-        expandTimerPanel();
+        openRegisterAndTimerFromNotification();
       };
     } catch {
       timerNotificationNotice = TIMER_NOTIFICATION_UNAVAILABLE_TEXT;
@@ -5192,6 +5831,7 @@ if (typeof document !== "undefined") {
     syncTimerAlertNotices();
     syncTimerSettingsUI();
     syncTimerDocumentTitle(nowMs);
+    syncRegisterSessionUI();
   }
 
   function reconcileLiveTimer() {
@@ -5225,6 +5865,118 @@ if (typeof document !== "undefined") {
     }
     syncTimerTickLoop();
     renderTimerUI(nowMs);
+  }
+
+  // Returns the shortest range quick-action when a newly saved session falls
+  // outside the active history range without an active topic filter.
+  function getSavedSessionQuickRangeOption(savedRawIndex, savedSession, todayIso) {
+    if (activeTopicFilter !== null) {
+      return null;
+    }
+    const savedRecord = { rawIndex: savedRawIndex, session: savedSession };
+    if (
+      isRecordInHistoryRange(
+        savedRecord,
+        rawSessions,
+        activeHistoryRange,
+        todayIso
+      )
+    ) {
+      return null;
+    }
+    return getShortestRangeContainingDate(savedSession.date, todayIso);
+  }
+
+  function syncRegisterSessionUI() {
+    if (registerSessionToggle) {
+      const hasDraft = hasUnsavedRegisterDraft({
+        topicValue: inputTema ? inputTema.value : "",
+        minutesValue: inputMinutos ? inputMinutos.value : "",
+        noteValue: inputNota ? inputNota.value : "",
+        currentDateText: inputFecha ? inputFecha.value : "",
+        isDateTouched: isRegisterDateTouched,
+        hasPendingTimerTransfer: timerState.unsavedTransferMinutes !== null,
+        today: obtenerFechaLocal(),
+      });
+      const hasActiveOrPendingTimer = shouldAutoOpenRegisterForTimer(timerState);
+      const buttonState = getRegisterButtonState({
+        isOpen: isRegisterSessionOpen,
+        hasDraft,
+        hasActiveOrPendingTimer,
+      });
+      registerSessionToggle.setAttribute(
+        "aria-expanded",
+        String(isRegisterSessionOpen)
+      );
+      registerSessionToggle.textContent = buttonState.label;
+      registerSessionToggle.setAttribute("aria-label", buttonState.ariaLabel);
+    }
+
+    if (registerSessionPanel) {
+      registerSessionPanel.hidden = !isRegisterSessionOpen;
+    }
+
+    if (sessionSavedNoticeEl && sessionSavedNoticeText && sessionSavedQuickButton) {
+      if (sessionSavedNotice === null) {
+        sessionSavedNoticeEl.hidden = true;
+        sessionSavedNoticeText.textContent = HISTORY_SESSION_SAVED_TEXT;
+        sessionSavedQuickButton.hidden = true;
+        sessionSavedQuickButton.textContent = "";
+        delete sessionSavedQuickButton.dataset.rangeValue;
+      } else {
+        sessionSavedNoticeText.textContent =
+          sessionSavedNotice.text || HISTORY_SESSION_SAVED_TEXT;
+        const rangeOption = sessionSavedNotice.rangeOption;
+        if (rangeOption && rangeOption.quickActionLabel) {
+          sessionSavedQuickButton.textContent = rangeOption.quickActionLabel;
+          sessionSavedQuickButton.dataset.rangeValue = rangeOption.value;
+          sessionSavedQuickButton.hidden = false;
+        } else {
+          sessionSavedQuickButton.hidden = true;
+          sessionSavedQuickButton.textContent = "";
+          delete sessionSavedQuickButton.dataset.rangeValue;
+        }
+        sessionSavedNoticeEl.hidden = false;
+      }
+    }
+  }
+
+  function openRegisterSessionPanel() {
+    if (!isRegisterDateTouched && timerState.unsavedTransferMinutes === null) {
+      prepararFechaPorDefecto();
+    }
+    sessionSavedNotice = null;
+    isRegisterSessionOpen = true;
+    syncRegisterSessionUI();
+    syncHistoryRangeEmptyQuickButton();
+    if (inputTema && typeof inputTema.focus === "function") {
+      inputTema.focus();
+    }
+  }
+
+  function collapseRegisterSessionPanel(restoreFocus = true) {
+    isRegisterSessionOpen = false;
+    if (timerInlineConfirm !== null) {
+      timerInlineConfirm = null;
+      renderTimerUI(Date.now());
+    } else {
+      syncRegisterSessionUI();
+    }
+    if (
+      restoreFocus &&
+      registerSessionToggle &&
+      typeof registerSessionToggle.focus === "function"
+    ) {
+      registerSessionToggle.focus();
+    }
+  }
+
+  function openRegisterAndTimerFromNotification() {
+    if (!isRegisterSessionOpen) {
+      isRegisterSessionOpen = true;
+      syncRegisterSessionUI();
+    }
+    expandTimerPanel();
   }
 
   function expandTimerPanel() {
@@ -5785,6 +6537,202 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function syncHistoryRangeSelectOptions(options, selectedValue) {
+    if (!historyRangeSelect) {
+      return;
+    }
+    const existing = historyRangeSelect.options;
+    let isSame = existing.length === options.length;
+    if (isSame) {
+      for (let i = 0; i < options.length; i += 1) {
+        if (
+          existing[i].value !== options[i].value ||
+          existing[i].textContent !== options[i].label
+        ) {
+          isSame = false;
+          break;
+        }
+      }
+    }
+    if (!isSame) {
+      const fragment = document.createDocumentFragment();
+      for (const opt of options) {
+        const optionEl = document.createElement("option");
+        optionEl.value = opt.value;
+        optionEl.textContent = opt.label;
+        fragment.append(optionEl);
+      }
+      historyRangeSelect.replaceChildren(fragment);
+    }
+    historyRangeSelect.value = selectedValue;
+  }
+
+  function syncHistoryRangeResetNoticeUI(visible) {
+    if (!historyRangeNoticeEl) {
+      return;
+    }
+    if (visible && historyRangeResetNotice) {
+      if (historyRangeNoticeText) {
+        historyRangeNoticeText.textContent = historyRangeResetNotice;
+      }
+      historyRangeNoticeEl.hidden = false;
+    } else {
+      historyRangeNoticeEl.hidden = true;
+      if (historyRangeNoticeText) {
+        historyRangeNoticeText.textContent = "";
+      }
+    }
+  }
+
+  function isSameQuickRangeAsSavedNotice(rangeOption) {
+    return Boolean(
+      rangeOption &&
+        sessionSavedNotice &&
+        sessionSavedNotice.rangeOption &&
+        sessionSavedNotice.rangeOption.value === rangeOption.value
+    );
+  }
+
+  function syncHistoryRangeEmptyQuickButton() {
+    if (!historyRangeQuickButton) {
+      return;
+    }
+    if (
+      !currentEmptyNextRange ||
+      !currentEmptyNextRange.quickActionLabel ||
+      isSameQuickRangeAsSavedNotice(currentEmptyNextRange)
+    ) {
+      historyRangeQuickButton.hidden = true;
+      historyRangeQuickButton.textContent = "";
+      delete historyRangeQuickButton.dataset.rangeValue;
+      return;
+    }
+    historyRangeQuickButton.textContent =
+      currentEmptyNextRange.quickActionLabel;
+    historyRangeQuickButton.dataset.rangeValue = currentEmptyNextRange.value;
+    historyRangeQuickButton.hidden = false;
+  }
+
+  function hideHistoryRangeEmptyUI() {
+    currentEmptyNextRange = null;
+    if (historyRangeEmpty) {
+      historyRangeEmpty.hidden = true;
+    }
+    syncHistoryRangeEmptyQuickButton();
+  }
+
+  function applyHistoryRangeChange(
+    nextRangeValue,
+    { clearSavedNotice = true, focusSelect = true } = {}
+  ) {
+    if (
+      !sessionsReadOk ||
+      activeTopicFilter !== null ||
+      (openRowState && openRowState.inFlight)
+    ) {
+      return;
+    }
+
+    const today = obtenerFechaLocal();
+    const allRecords = buildSessionRecords(rawSessions);
+    const options = getHistoryRangeOptions(allRecords, rawSessions, today);
+
+    historyRangeResetNotice = "";
+    if (clearSavedNotice) {
+      sessionSavedNotice = null;
+      syncRegisterSessionUI();
+    }
+
+    if (isHistoryRangeValid(nextRangeValue, options)) {
+      activeHistoryRange = nextRangeValue;
+    } else {
+      const lostLabel = getHistoryRangeLabel(nextRangeValue) || nextRangeValue;
+      activeHistoryRange = HISTORY_RANGE_TODAY;
+      historyRangeResetNotice = formatHistoryRangeLostNotice(lostLabel);
+    }
+
+    const result = renderizarSesiones(rawSessions);
+
+    if (result.rangeWasLost) {
+      // Lost-range notice already announced inside renderizarSesiones
+    } else if (historyRangeResetNotice) {
+      reAnnounceElement(historyLive, historyRangeResetNotice);
+    } else {
+      const rangeLabel = getHistoryRangeLabel(result.rangeValue);
+      reAnnounceElement(
+        historyLive,
+        formatHistoryRangeChangeAnnouncement(rangeLabel, result.filteredCount)
+      );
+    }
+
+    if (
+      focusSelect &&
+      historyRangeSelect &&
+      typeof historyRangeSelect.focus === "function"
+    ) {
+      historyRangeSelect.focus();
+    }
+  }
+
+  function requestHistoryRangeChange(
+    nextRangeValue,
+    { clearSavedNotice = true } = {}
+  ) {
+    if (
+      !sessionsReadOk ||
+      activeTopicFilter !== null ||
+      (openRowState && openRowState.inFlight)
+    ) {
+      if (historyRangeSelect) {
+        historyRangeSelect.value = activeHistoryRange;
+      }
+      return;
+    }
+
+    if (typeof nextRangeValue !== "string" || !nextRangeValue) {
+      return;
+    }
+
+    if (nextRangeValue === activeHistoryRange) {
+      return;
+    }
+
+    const today = obtenerFechaLocal();
+    if (openRowState !== null) {
+      const record = findSessionRecord(rawSessions, openRowState.rawIndex);
+      const remainsVisible = record
+        ? isRecordInHistoryRange(record, rawSessions, nextRangeValue, today)
+        : false;
+      if (!remainsVisible) {
+        if (
+          openRowState.mode === "delete" ||
+          !hasUnsavedSessionChanges(
+            openRowState.originalSession,
+            openRowState.draft
+          )
+        ) {
+          openRowState = null;
+        } else {
+          if (historyRangeSelect) {
+            historyRangeSelect.value = activeHistoryRange;
+          }
+          openRowState.pendingAction = {
+            type: "range",
+            rangeValue: nextRangeValue,
+            clearSavedNotice,
+          };
+          syncUnsavedNoticeInOpenRow(openRowState.rawIndex, true);
+          return;
+        }
+      }
+    }
+
+    applyHistoryRangeChange(nextRangeValue, {
+      clearSavedNotice,
+      focusSelect: true,
+    });
+  }
+
   function renderizarSesiones(sourceRawSessions = rawSessions) {
     const allRecords = buildSessionRecords(sourceRawSessions);
     const noteKeysByRawIndex = buildNoteKeysByRawIndex(sourceRawSessions);
@@ -5795,8 +6743,118 @@ if (typeof document !== "undefined") {
 
     const hasActiveFilter = sessionsReadOk && activeTopicFilter !== null;
     let records = allRecords;
+    let rangeWasLost = false;
 
-    if (hasActiveFilter) {
+    if (!sessionsReadOk) {
+      historyRangeResetNotice = "";
+      if (topicFilterBar) {
+        topicFilterBar.hidden = true;
+      }
+      if (topicFilterText) {
+        topicFilterText.textContent = "";
+      }
+      if (topicFilterEmpty) {
+        topicFilterEmpty.hidden = true;
+      }
+      if (topicFilterEmptyText) {
+        topicFilterEmptyText.textContent = "";
+      }
+      if (historyRangeGroup) {
+        historyRangeGroup.hidden = false;
+      }
+      syncHistoryRangeSelectOptions(
+        [
+          {
+            value: HISTORY_RANGE_TODAY,
+            label: HISTORY_RANGE_LABELS[HISTORY_RANGE_TODAY],
+          },
+        ],
+        HISTORY_RANGE_TODAY
+      );
+      if (historyRangeSelect) {
+        historyRangeSelect.disabled = true;
+        historyRangeSelect.removeAttribute("aria-describedby");
+      }
+      if (historyRangePausedNote) {
+        historyRangePausedNote.hidden = true;
+      }
+      syncHistoryRangeResetNoticeUI(false);
+      hideHistoryRangeEmptyUI();
+      syncBreakdownAccordionUI();
+
+      if (allRecords.length === 0) {
+        listaSesiones.hidden = false;
+        estadoVacio.hidden = false;
+        return {
+          totalCount: 0,
+          filteredCount: 0,
+          rangeWasLost: false,
+          rangeValue: HISTORY_RANGE_TODAY,
+        };
+      }
+    } else if (allRecords.length === 0) {
+      activeHistoryRange = HISTORY_RANGE_TODAY;
+      historyRangeResetNotice = "";
+      if (topicFilterBar) {
+        topicFilterBar.hidden = true;
+      }
+      if (topicFilterText) {
+        topicFilterText.textContent = "";
+      }
+      if (topicFilterEmpty) {
+        topicFilterEmpty.hidden = true;
+      }
+      if (topicFilterEmptyText) {
+        topicFilterEmptyText.textContent = "";
+      }
+      if (historyRangeGroup) {
+        historyRangeGroup.hidden = true;
+      }
+      if (historyRangeSelect) {
+        historyRangeSelect.disabled = true;
+        historyRangeSelect.removeAttribute("aria-describedby");
+      }
+      if (historyRangePausedNote) {
+        historyRangePausedNote.hidden = true;
+      }
+      syncHistoryRangeResetNoticeUI(false);
+      hideHistoryRangeEmptyUI();
+      syncBreakdownAccordionUI();
+      listaSesiones.hidden = false;
+      estadoVacio.hidden = false;
+      return {
+        totalCount: 0,
+        filteredCount: 0,
+        rangeWasLost: false,
+        rangeValue: HISTORY_RANGE_TODAY,
+      };
+    } else if (hasActiveFilter) {
+      const options = getHistoryRangeOptions(
+        allRecords,
+        sourceRawSessions,
+        today
+      );
+      const displayRange = isHistoryRangeValid(activeHistoryRange, options)
+        ? activeHistoryRange
+        : HISTORY_RANGE_TODAY;
+      if (historyRangeGroup) {
+        historyRangeGroup.hidden = false;
+      }
+      syncHistoryRangeSelectOptions(options, displayRange);
+      if (historyRangeSelect) {
+        historyRangeSelect.disabled = true;
+        historyRangeSelect.setAttribute(
+          "aria-describedby",
+          "historial-rango-pausa"
+        );
+      }
+      if (historyRangePausedNote) {
+        historyRangePausedNote.textContent = HISTORY_RANGE_PAUSED_TEXT;
+        historyRangePausedNote.hidden = false;
+      }
+      syncHistoryRangeResetNoticeUI(false);
+      hideHistoryRangeEmptyUI();
+
       records = filterSessionRecordsByTopic(allRecords, activeTopicFilter.key);
       const resolvedDisplayName = resolveFilterTopicDisplayName(
         sourceRawSessions,
@@ -5807,13 +6865,32 @@ if (typeof document !== "undefined") {
       if (resolvedDisplayName) {
         activeTopicFilter.lastDisplayName = resolvedDisplayName;
       }
-      const displayName = activeTopicFilter.lastDisplayName || resolvedDisplayName;
+      const displayName =
+        activeTopicFilter.lastDisplayName || resolvedDisplayName;
 
       if (topicFilterText) {
         topicFilterText.textContent = `Filtrando por: ${displayName} (${formatSessionCountSpanish(records.length)})`;
       }
       if (topicFilterBar) {
         topicFilterBar.hidden = false;
+      }
+      syncBreakdownAccordionUI();
+
+      if (records.length === 0) {
+        estadoVacio.hidden = true;
+        listaSesiones.hidden = true;
+        if (topicFilterEmptyText) {
+          topicFilterEmptyText.textContent = `No quedan sesiones para «${activeTopicFilter.lastDisplayName}».`;
+        }
+        if (topicFilterEmpty) {
+          topicFilterEmpty.hidden = false;
+        }
+        return {
+          totalCount: allRecords.length,
+          filteredCount: 0,
+          rangeWasLost: false,
+          rangeValue: activeHistoryRange,
+        };
       }
     } else {
       if (topicFilterBar) {
@@ -5822,30 +6899,65 @@ if (typeof document !== "undefined") {
       if (topicFilterText) {
         topicFilterText.textContent = "";
       }
-    }
+      const options = getHistoryRangeOptions(
+        allRecords,
+        sourceRawSessions,
+        today
+      );
+      if (!isHistoryRangeValid(activeHistoryRange, options)) {
+        const lostLabel =
+          getHistoryRangeLabel(activeHistoryRange) || activeHistoryRange;
+        activeHistoryRange = HISTORY_RANGE_TODAY;
+        historyRangeResetNotice = formatHistoryRangeLostNotice(lostLabel);
+        rangeWasLost = true;
+        reAnnounceElement(historyLive, historyRangeResetNotice);
+      }
+      if (historyRangeGroup) {
+        historyRangeGroup.hidden = false;
+      }
+      syncHistoryRangeSelectOptions(options, activeHistoryRange);
+      if (historyRangeSelect) {
+        historyRangeSelect.disabled = false;
+        historyRangeSelect.removeAttribute("aria-describedby");
+      }
+      if (historyRangePausedNote) {
+        historyRangePausedNote.hidden = true;
+      }
+      syncHistoryRangeResetNoticeUI(true);
+      syncBreakdownAccordionUI();
 
-    if (allRecords.length === 0) {
-      if (topicFilterEmpty) {
-        topicFilterEmpty.hidden = true;
-      }
-      if (topicFilterEmptyText) {
-        topicFilterEmptyText.textContent = "";
-      }
-      listaSesiones.hidden = false;
-      estadoVacio.hidden = false;
-      return { totalCount: 0, filteredCount: 0 };
-    }
+      records = filterSessionRecordsByRange(
+        allRecords,
+        sourceRawSessions,
+        activeHistoryRange,
+        today
+      );
 
-    if (hasActiveFilter && records.length === 0) {
-      estadoVacio.hidden = true;
-      listaSesiones.hidden = true;
-      if (topicFilterEmptyText) {
-        topicFilterEmptyText.textContent = `No quedan sesiones para «${activeTopicFilter.lastDisplayName}».`;
+      if (activeHistoryRange === HISTORY_RANGE_TODAY && records.length === 0) {
+        if (topicFilterEmpty) {
+          topicFilterEmpty.hidden = true;
+        }
+        if (topicFilterEmptyText) {
+          topicFilterEmptyText.textContent = "";
+        }
+        estadoVacio.hidden = true;
+        listaSesiones.hidden = true;
+        currentEmptyNextRange = getNextAvailableHistoryRange(options);
+        if (historyRangeEmptyText) {
+          historyRangeEmptyText.textContent = HISTORY_EMPTY_TODAY_TEXT;
+        }
+        if (historyRangeEmpty) {
+          historyRangeEmpty.hidden = false;
+        }
+        syncHistoryRangeEmptyQuickButton();
+        return {
+          totalCount: allRecords.length,
+          filteredCount: 0,
+          rangeWasLost,
+          rangeValue: activeHistoryRange,
+        };
       }
-      if (topicFilterEmpty) {
-        topicFilterEmpty.hidden = false;
-      }
-      return { totalCount: allRecords.length, filteredCount: 0 };
+      hideHistoryRangeEmptyUI();
     }
 
     if (topicFilterEmpty) {
@@ -5995,7 +7107,12 @@ if (typeof document !== "undefined") {
     }
 
     scheduleNoteOverflowUpdate();
-    return { totalCount: allRecords.length, filteredCount: records.length };
+    return {
+      totalCount: allRecords.length,
+      filteredCount: records.length,
+      rangeWasLost,
+      rangeValue: activeHistoryRange,
+    };
   }
 
   function findTopicBreakdownButton(topicKey) {
@@ -6086,14 +7203,37 @@ if (typeof document !== "undefined") {
         activeTopicFilter = null;
         renderTopicBreakdown(today);
         const counts = renderizarSesiones(rawSessions);
-        reAnnounceElement(
-          topicBreakdownLive,
-          formatFilterChangeAnnouncement("clear", "", counts.totalCount)
-        );
-        focusTopicBreakdownButton(request.topicKey);
+        if (!counts.rangeWasLost) {
+          reAnnounceElement(
+            topicBreakdownLive,
+            formatFilterClearedForRangeAnnouncement(
+              getHistoryRangeLabel(counts.rangeValue),
+              counts.totalCount === 0 ? 0 : counts.filteredCount
+            )
+          );
+        }
+        if (counts.rangeWasLost) {
+          if (
+            historyRangeSelect &&
+            typeof historyRangeSelect.focus === "function"
+          ) {
+            historyRangeSelect.focus();
+          }
+        } else if (
+          !isTopicBreakdownExpanded ||
+          !focusTopicBreakdownButton(request.topicKey)
+        ) {
+          if (
+            topicBreakdownToggle &&
+            typeof topicBreakdownToggle.focus === "function"
+          ) {
+            topicBreakdownToggle.focus();
+          }
+        }
         return;
       }
 
+      historyRangeResetNotice = "";
       const displayName = resolveFilterTopicDisplayName(
         rawSessions,
         request.topicKey,
@@ -6114,17 +7254,42 @@ if (typeof document !== "undefined") {
           counts.filteredCount
         )
       );
-      focusTopicBreakdownButton(request.topicKey);
+      if (
+        !isTopicBreakdownExpanded ||
+        !focusTopicBreakdownButton(request.topicKey)
+      ) {
+        if (
+          topicBreakdownToggle &&
+          typeof topicBreakdownToggle.focus === "function"
+        ) {
+          topicBreakdownToggle.focus();
+        }
+      }
       return;
     }
 
     activeTopicFilter = null;
     renderTopicBreakdown(today);
     const counts = renderizarSesiones(rawSessions);
-    reAnnounceElement(
-      topicBreakdownLive,
-      formatFilterChangeAnnouncement("clear", "", counts.totalCount)
-    );
+    if (!counts.rangeWasLost) {
+      reAnnounceElement(
+        topicBreakdownLive,
+        formatFilterClearedForRangeAnnouncement(
+          getHistoryRangeLabel(counts.rangeValue),
+          counts.totalCount === 0 ? 0 : counts.filteredCount
+        )
+      );
+    }
+
+    if (counts.rangeWasLost) {
+      if (
+        historyRangeSelect &&
+        typeof historyRangeSelect.focus === "function"
+      ) {
+        historyRangeSelect.focus();
+      }
+      return;
+    }
 
     if (request.source === "empty-button") {
       if (historyTitle && typeof historyTitle.focus === "function") {
@@ -6144,12 +7309,19 @@ if (typeof document !== "undefined") {
       }
     }
 
-    if (prevKey !== null && focusTopicBreakdownButton(prevKey)) {
+    if (
+      isTopicBreakdownExpanded &&
+      prevKey !== null &&
+      focusTopicBreakdownButton(prevKey)
+    ) {
       return;
     }
 
-    if (topicBreakdownTitle && typeof topicBreakdownTitle.focus === "function") {
-      topicBreakdownTitle.focus();
+    if (
+      topicBreakdownToggle &&
+      typeof topicBreakdownToggle.focus === "function"
+    ) {
+      topicBreakdownToggle.focus();
     }
   }
 
@@ -6161,6 +7333,41 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function syncBreakdownAccordionUI() {
+    if (topicBreakdownToggle) {
+      topicBreakdownToggle.setAttribute(
+        "aria-expanded",
+        String(isTopicBreakdownExpanded)
+      );
+    }
+    if (topicBreakdownBody) {
+      topicBreakdownBody.hidden = !isTopicBreakdownExpanded;
+    }
+    if (topicBreakdownSummary) {
+      topicBreakdownSummary.textContent = sessionsReadOk
+        ? lastBreakdownSummaryText
+        : "No disponible";
+      topicBreakdownSummary.hidden = false;
+    }
+    if (topicBreakdownFilterMark) {
+      if (sessionsReadOk && activeTopicFilter !== null) {
+        const markName =
+          activeTopicFilter.lastDisplayName ||
+          resolveFilterTopicDisplayName(
+            rawSessions,
+            activeTopicFilter.key,
+            obtenerFechaLocal(),
+            ""
+          );
+        topicBreakdownFilterMark.textContent = `Filtrado: ${markName}`;
+        topicBreakdownFilterMark.hidden = false;
+      } else {
+        topicBreakdownFilterMark.textContent = "";
+        topicBreakdownFilterMark.hidden = true;
+      }
+    }
+  }
+
   function renderTopicBreakdown(today = obtenerFechaLocal()) {
     if (!topicBreakdownPanel) {
       return null;
@@ -6168,9 +7375,8 @@ if (typeof document !== "undefined") {
 
     if (!sessionsReadOk) {
       syncTopicPeriodButtons(true);
-      if (topicBreakdownSummary) {
-        topicBreakdownSummary.hidden = true;
-      }
+      lastBreakdownSummaryText = "No disponible";
+      syncBreakdownAccordionUI();
       if (topicBreakdownList) {
         topicBreakdownList.replaceChildren();
         topicBreakdownList.hidden = true;
@@ -6190,11 +7396,8 @@ if (typeof document !== "undefined") {
 
     const breakdown = buildTopicBreakdown(rawSessions, activeTopicPeriod, today);
     syncTopicPeriodButtons(false);
-
-    if (topicBreakdownSummary) {
-      topicBreakdownSummary.textContent = breakdown.summaryText;
-      topicBreakdownSummary.hidden = false;
-    }
+    lastBreakdownSummaryText = breakdown.summaryText;
+    syncBreakdownAccordionUI();
 
     if (!topicBreakdownList) {
       return breakdown;
@@ -6285,7 +7488,8 @@ if (typeof document !== "undefined") {
     renderizarDiasMes(sourceSessions);
     renderHeatmap(sourceSessions);
     renderTopicBreakdown(hoy);
-    renderizarSesiones(rawSessions);
+    const historyResult = renderizarSesiones(rawSessions);
+    return { historyResult };
   }
 
   function prepararFechaPorDefecto() {
@@ -6498,6 +7702,20 @@ if (typeof document !== "undefined") {
     });
   }
 
+  if (topicBreakdownToggle) {
+    topicBreakdownToggle.addEventListener("click", () => {
+      isTopicBreakdownExpanded = !isTopicBreakdownExpanded;
+      if (isTopicBreakdownExpanded) {
+        renderTopicBreakdown(obtenerFechaLocal());
+      } else {
+        syncBreakdownAccordionUI();
+      }
+      if (typeof topicBreakdownToggle.focus === "function") {
+        topicBreakdownToggle.focus();
+      }
+    });
+  }
+
   for (const button of topicBreakdownPeriodButtons) {
     button.addEventListener("click", () => {
       if (!sessionsReadOk) {
@@ -6567,19 +7785,114 @@ if (typeof document !== "undefined") {
     });
   }
 
+  if (registerSessionToggle) {
+    registerSessionToggle.addEventListener("click", () => {
+      if (isRegisterSessionOpen) {
+        collapseRegisterSessionPanel(true);
+      } else {
+        openRegisterSessionPanel();
+      }
+    });
+  }
+
+  if (historyRangeSelect) {
+    historyRangeSelect.addEventListener("change", () => {
+      requestHistoryRangeChange(historyRangeSelect.value, {
+        clearSavedNotice: true,
+      });
+    });
+  }
+
+  if (historyRangeNoticeClose) {
+    historyRangeNoticeClose.addEventListener("click", () => {
+      historyRangeResetNotice = "";
+      syncHistoryRangeResetNoticeUI(false);
+      if (
+        historyRangeSelect &&
+        !historyRangeSelect.disabled &&
+        typeof historyRangeSelect.focus === "function"
+      ) {
+        historyRangeSelect.focus();
+      }
+    });
+  }
+
+  if (historyRangeQuickButton) {
+    historyRangeQuickButton.addEventListener("click", () => {
+      const nextRange = historyRangeQuickButton.dataset
+        ? historyRangeQuickButton.dataset.rangeValue
+        : "";
+      if (!nextRange) {
+        return;
+      }
+      requestHistoryRangeChange(nextRange, { clearSavedNotice: true });
+    });
+  }
+
+  if (sessionSavedQuickButton) {
+    sessionSavedQuickButton.addEventListener("click", () => {
+      const nextRange = sessionSavedQuickButton.dataset
+        ? sessionSavedQuickButton.dataset.rangeValue
+        : "";
+      if (!nextRange) {
+        return;
+      }
+      requestHistoryRangeChange(nextRange, { clearSavedNotice: true });
+    });
+  }
+
+  if (sessionSavedNoticeClose) {
+    sessionSavedNoticeClose.addEventListener("click", () => {
+      sessionSavedNotice = null;
+      syncRegisterSessionUI();
+      syncHistoryRangeEmptyQuickButton();
+      if (
+        registerSessionToggle &&
+        typeof registerSessionToggle.focus === "function"
+      ) {
+        registerSessionToggle.focus();
+      }
+    });
+  }
+
+  if (registerSessionBlock) {
+    registerSessionBlock.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !isRegisterSessionOpen) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (timerInlineConfirm !== null) {
+        cancelTimerInlineConfirm();
+      } else if (
+        isTimerExpanded &&
+        timerPanel &&
+        timerPanel.contains(event.target)
+      ) {
+        collapseTimerPanel(true);
+      } else {
+        collapseRegisterSessionPanel(true);
+      }
+    });
+  }
+
   inputFecha.addEventListener("input", (evento) => {
     applyDateAutoSlash(inputFecha, evento);
+    isRegisterDateTouched = true;
+    syncRegisterSessionUI();
   });
 
   inputFecha.addEventListener("blur", () => {
     const fechaIso = fechaEspAIso(inputFecha.value);
     if (!fechaIso) {
+      syncRegisterSessionUI();
       return;
     }
     inputFecha.value = isoAFechaEsp(fechaIso);
     if (fechaIso <= obtenerFechaLocal()) {
       inputFechaPicker.value = fechaIso;
     }
+    syncRegisterSessionUI();
   });
 
   botonCalendario.addEventListener("click", () => {
@@ -6604,8 +7917,18 @@ if (typeof document !== "undefined") {
       return;
     }
     inputFecha.value = isoAFechaEsp(inputFechaPicker.value);
+    isRegisterDateTouched = true;
     limpiarError();
+    syncRegisterSessionUI();
   });
+
+  if (inputTema) {
+    inputTema.addEventListener("input", syncRegisterSessionUI);
+  }
+
+  if (inputMinutos) {
+    inputMinutos.addEventListener("input", syncRegisterSessionUI);
+  }
 
   if (inputNota) {
     inputNota.addEventListener("input", () => {
@@ -6617,6 +7940,7 @@ if (typeof document !== "undefined") {
       ) {
         limpiarError();
       }
+      syncRegisterSessionUI();
     });
   }
 
@@ -6726,8 +8050,8 @@ if (typeof document !== "undefined") {
       return;
     }
 
+    const savedRawIndex = rawSessions.length - 1;
     sesiones = getNormalizedSessions(rawSessions);
-    renderizarTodo(sesiones);
 
     const hasTimerNoticeToClear =
       timerState.pendingNotice !== null ||
@@ -6745,17 +8069,48 @@ if (typeof document !== "undefined") {
       };
       timerTransientNotice = "";
       saveTimerStateSafe(timerState);
-      renderTimerUI(Date.now());
     }
 
     formulario.reset();
+    isRegisterDateTouched = false;
     prepararFechaPorDefecto();
     lastNoteCounterStatus = "normal";
     if (notaAnuncioLimite) {
       notaAnuncioLimite.textContent = "";
     }
     updateNoteCounter();
-    inputTema.focus();
+
+    isRegisterSessionOpen = false;
+    if (timerInlineConfirm !== null) {
+      timerInlineConfirm = null;
+    }
+    historyRangeResetNotice = "";
+    const todayNow = obtenerFechaLocal();
+    const savedRangeOption = getSavedSessionQuickRangeOption(
+      savedRawIndex,
+      nuevaSesion,
+      todayNow
+    );
+    sessionSavedNotice = {
+      text: HISTORY_SESSION_SAVED_TEXT,
+      rangeOption: savedRangeOption,
+    };
+
+    renderizarTodo(sesiones);
+    renderTimerUI(Date.now());
+    syncRegisterSessionUI();
+    reAnnounceElement(
+      registerSessionLive,
+      savedRangeOption
+        ? HISTORY_SESSION_SAVED_OUTSIDE_ANNOUNCEMENT
+        : HISTORY_SESSION_SAVED_TEXT
+    );
+    if (
+      registerSessionToggle &&
+      typeof registerSessionToggle.focus === "function"
+    ) {
+      registerSessionToggle.focus();
+    }
   });
 
   if (themeToggle) {
@@ -6883,21 +8238,6 @@ if (typeof document !== "undefined") {
     );
   }
 
-  if (timerPanel) {
-    timerPanel.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      if (timerInlineConfirm !== null) {
-        cancelTimerInlineConfirm();
-      } else if (isTimerExpanded) {
-        collapseTimerPanel(true);
-      }
-    });
-  }
-
   document.addEventListener("visibilitychange", reconcileLiveTimer);
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("focus", reconcileLiveTimer);
@@ -6947,6 +8287,10 @@ if (typeof document !== "undefined") {
     }
     reAnnounceElement(timerLive, initialTimerCompletion.noticeText);
   }
+  isRegisterSessionOpen = shouldAutoOpenRegisterForTimer(timerState);
+  isRegisterDateTouched = false;
+  sessionSavedNotice = null;
   syncTimerTickLoop();
   renderTimerUI(initialTimerNowMs);
+  syncRegisterSessionUI();
 }
