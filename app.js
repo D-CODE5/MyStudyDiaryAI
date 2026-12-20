@@ -12,8 +12,8 @@ const THEME_STORAGE_KEY = "diario-estudio-tema";
 const THEME_LIGHT = "light";
 const THEME_DARK = "dark";
 const THEME_META_COLORS = {
-  light: "#eef2f5",
-  dark: "#111a21",
+  light: "#f2f3f0",
+  dark: "#111214",
 };
 const THEME_TRANSITION_MS = 150;
 const NOTE_MAX_LENGTH = 280;
@@ -3583,7 +3583,7 @@ if (typeof document !== "undefined") {
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.75");
+    svg.setAttribute("stroke-width", "1.5");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
     svg.setAttribute("aria-hidden", "true");
@@ -3620,7 +3620,7 @@ if (typeof document !== "undefined") {
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-width", "1.5");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
     svg.setAttribute("aria-hidden", "true");
