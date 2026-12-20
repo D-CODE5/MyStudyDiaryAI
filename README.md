@@ -8,25 +8,25 @@ This is my first hands-on project for the **AI Development Course**, built with 
 
 ## 🚀 Implemented Features
 
-- **Session logging:** Spanish-language form with local-time date input in **`DD/MM/YYYY`** format (defaults to today, editable manually or via calendar picker for past days, future dates disallowed), required topic, and positive study minutes with inline validation.
+- **Session logging:** Spanish-language form inside a collapsible accordion (paired with the **Topic breakdown** bar at matching height on a single desktop row, expanding full-width below, and stacking cleanly on mobile), with local-time date input in **`DD/MM/YYYY`** format (defaults to today, editable manually or via calendar picker for past days, future dates disallowed), required topic, positive study minutes with inline validation, in-memory draft/timer indicators on the toggle, auto-close on save with confirmation notice, and scoped `Escape` support.
 - **Streak tracking:** Displays both **current streak** (`🔥`) and **best streak** (`🏆`) at equal size. A day counts if it has at least one session, the current streak stays alive if you studied yesterday and haven't logged today yet, multiple sessions on the same day count as one day, and future dates are excluded.
 - **Weekly and monthly summaries:** Local-time counters for **total minutes studied this week** (`⏱️`, Monday to Sunday) and **days studied this month** (`📅`), excluding future dates.
 - **Weekly study goal:** Set, edit, or remove an integer weekly goal (`1`–`10080` min) integrated in the hero header, showing `<studied> / <goal> min`, floored integer percentage, accessible progress bar (`0`–`100 %`), remaining or extra minutes (`+X min`), shared achievement style when met or exceeded, live updates even while editing without losing drafts, inline validation, keyboard support (`Enter`, scoped `Escape`), resilient error handling, and automatic Monday reset in local time.
 - **Activity heatmap (last 12 weeks):** `12 × 7` grid (`84` days, Monday to Sunday) with 5 fixed daily intensity levels (`0`, `<30`, `30–59`, `60–119`, `120+ min`), visually distinct future days with a dashed border, highlighted current day, legend, and accessible day details on hover, focus, or tap.
 - **Dark mode & accessible theme switch:** Follows the OS/browser theme on first visit (falling back to light) and tracks live system changes until a manual choice is saved. Compact top-right slider switch (`role="switch"`, sun/moon icons, keyboard `Enter`/`Space` support) persists the manual choice independently and overrides subsequent OS changes. Features a soft petrol-teal dark palette with WCAG AA contrast, dark-adapted heatmap levels and today outline, `color-scheme` and dynamic `<meta name="theme-color">`, anti-flash inline `<head>` script, brief `150 ms` interruptible transition respecting `prefers-reduced-motion: reduce`, `forced-colors` support, and full UI state preservation when switching.
 - **Session notes & optional 30-day cleanup:** Optional multiline notes (up to `280` UTF-16 code units with live counter, near-limit/limit feedback, expandable view in history, and an opt-in checkbox to automatically clear stored notes after `30` days without opening the app).
-- **Inline session editing & deletion:** Edit date, topic, minutes, and note directly inside each history row with inline validation, unsaved-change indicators, and scoped `Escape`; delete sessions with inline confirmation, accessible focus restoration, and read-error protection so corrupted storage is never overwritten.
-- **Topic breakdown & history filter:** Dedicated panel with period filters (`1 semana`, `Mes actual`, `3 meses`, `Todo`), proportional bars, Spanish case-/accent-insensitive topic grouping, and click-to-filter history kept in sync across edits and deletions.
+- **Inline session editing & deletion:** Compact, discreet icon actions on each history row (`40 × 40 px` touch target) to edit date, topic, minutes, and note directly inline with validation, unsaved-change indicators, and scoped `Escape`, or delete sessions with inline confirmation, accessible focus restoration, and read-error protection so corrupted storage is never overwritten.
+- **Topic breakdown & history filter:** Collapsible accordion panel aligned on the same desktop row as **Register session** (expanding full-width below with vertically centered title, summary, active filter badge, and chevron) featuring period filters (`1 semana`, `Mes actual`, `3 meses`, `Todo`), proportional bars, Spanish case-/accent-insensitive topic grouping, and click-to-filter history kept in sync across edits and deletions.
 - **Study timer & Pomodoro:** Collapsible panel (always collapsed on load and reload with a live state summary in its toggle) supporting **Stopwatch** (up to `24 h`) and customizable **Pomodoro** (presets `25 / 5`, `50 / 10`, `15 / 3`, optional breaks, rounds before long break, and queued mid-cycle changes), half-up rounding from `30 s`, selective transfer to the form preserving topic and note, real-time tab title/live announcements, synthesized local sound alert, and opt-in browser notifications with graceful `file://` fallback.
-- **Session history:** Sessions ordered from most recent to oldest (within the same day, the latest added appears first).
+- **Session history & time-range filter:** Sessions ordered from most recent to oldest (within the same day, the latest added appears first) with a dropdown time-range filter (`Hoy` by default, `Últimos 30 días`, `Últimos 6 meses`, available years from `1900`, and `Por revisar (futuras o inválidas)`) that pauses automatically while a topic filter is active and handles empty ranges with quick-switch shortcuts.
 - **Local persistence:** Saved in `localStorage` across separate keys — `diario-estudio-sesiones` (sessions), `diario-estudio-objetivo-semanal` (weekly study goal), `diario-estudio-tema` (manual theme preference), `diario-estudio-notas-limpieza-30d` (30-day note cleanup option), `diario-estudio-ultima-visita` (last local visit date), and `diario-estudio-temporizador` (timer/Pomodoro state and preferences) — with no server or database required, preserving backwards compatibility so saved sessions are never lost.
 
 ## 🛠️ Tech Stack
 
 - **Vanilla HTML5, CSS3, and JavaScript:** Zero frameworks, external libraries, or build steps.
-- **Responsive design:** Petrol-teal study notebook aesthetic with light and dark themes, adapted from mobile (`320 px` / `375 px`) to a two-column desktop layout.
+- **Responsive design:** Petrol-teal study notebook aesthetic with light and dark themes, featuring a balanced single-row desktop action bar and clean vertical stacking down to narrow mobile viewports (`320 px` / `375 px`).
 - **Direct execution (`file://`):** No ES modules or local file `fetch` calls — opens directly by double-clicking `index.html`.
-- **Automated tests:** `211` pure-logic unit tests (`71` suites) using Node's built-in test runner (`node --test`) with zero external dependencies.
+- **Automated tests:** `251` pure-logic unit tests (`84` suites) using Node's built-in test runner (`node --test`) with zero external dependencies.
 
 ## 📂 Project Structure
 
@@ -41,6 +41,7 @@ MyStudyDiaryAI/
     ├── dark-mode.test.js            # Theme normalization and toggle unit tests
     ├── edit-delete-sessions.test.js # Inline edit, delete, and focus unit tests
     ├── heatmap.test.js              # Heatmap and local-date unit tests
+    ├── main-screen-layout.test.js   # Collapsible bars, history range filter, and layout-state unit tests
     ├── session-notes.test.js        # Multiline notes and 30-day cleanup unit tests
     ├── study-timer.test.js          # Stopwatch and Pomodoro timer unit tests
     ├── topic-breakdown.test.js      # Topic grouping, periods, and filter unit tests
