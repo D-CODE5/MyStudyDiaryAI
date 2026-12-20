@@ -47,6 +47,29 @@ const SESSION_STORAGE_DEGRADED_NOTICE =
   "No se pudieron leer las sesiones guardadas. La edición y el borrado están desactivados para proteger tus datos.";
 const SESSION_UNSAVED_NOTICE = "Tienes cambios sin guardar en esta sesión.";
 const SESSION_DELETE_CONFIRM_TEXT = "¿Eliminar esta sesión?";
+const TOPIC_BREAKDOWN_DEFAULT_PERIOD = "month";
+const TOPIC_BREAKDOWN_PERIODS = [
+  { id: "week", label: "1 semana" },
+  { id: "month", label: "Mes actual" },
+  { id: "3months", label: "3 meses" },
+  { id: "all", label: "Todo" },
+];
+const TOPIC_BREAKDOWN_EMPTY_ALL_TEXT =
+  "Todavía no hay sesiones para desglosar.";
+const TOPIC_BREAKDOWN_EMPTY_PERIOD_TEXT =
+  "No hay sesiones registradas en este periodo.";
+const TOPIC_BREAKDOWN_EMPTY_UNCOMPUTABLE_TEXT =
+  "Las sesiones registradas no se pueden computar porque tienen fecha futura o datos no válidos.";
+const TOPIC_BREAKDOWN_STORAGE_DEGRADED_TEXT =
+  "No se pudieron leer las sesiones guardadas. El desglose no está disponible para proteger tus datos.";
+const TOPIC_FILTER_CLEAR_LABEL = "Limpiar filtro";
+const TOPIC_FILTER_SHOW_ALL_LABEL = "Ver todas las sesiones";
+const TOPIC_FILTER_BADGE_TEXT = "Filtrado";
+const TOPIC_ZERO_WIDTH_RE = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+const TOPIC_SPANISH_COLLATOR = new Intl.Collator("es", {
+  sensitivity: "base",
+  usage: "sort",
+});
 
 // --- Fechas en hora local (nunca UTC) ---
 
@@ -1220,6 +1243,479 @@ function getNextFocusTargetAfterDelete(orderedRawIndices, removedDisplayIndex) {
   return { type: "delete-button", rawIndex: remaining[nextIndex] };
 }
 
+/**
+ * Cleans a topic string for display by removing zero-width invisible characters
+ * and trimming/collapsing all whitespace (including non-breaking spaces) into single spaces.
+ */
+function cleanTopicDisplay(rawTopic) {
+  if (typeof rawTopic !== "string") {
+    return "";
+  }
+  return rawTopic
+    .replace(TOPIC_ZERO_WIDTH_RE, "")
+    .replace(/[\s\u00A0]+/g, " ")
+    .trim();
+}
+
+/**
+ * Builds the grouping key for a topic: ignores case, extra whitespace, zero-width characters,
+ * and diacritics, while strictly preserving ñ/Ñ distinct from n/N (precomposed or NFD).
+ */
+function normalizeTopicKey(rawTopic) {
+  const cleaned = cleanTopicDisplay(rawTopic);
+  if (!cleaned) {
+    return "";
+  }
+
+  return cleaned
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/n(\u0303)|[\u0300-\u036f]/g, (_, tildeOnN) => (tildeOnN ? "ñ" : ""))
+    .normalize("NFC");
+}
+
+/**
+ * Returns the inclusive local "YYYY-MM-DD" range for a topic breakdown period ending on today.
+ * Uses integer calendar arithmetic for "3months" to avoid Date.setMonth overflow bugs.
+ */
+function getTopicPeriodRange(period, today) {
+  if (!isValidIsoDate(today)) {
+    return null;
+  }
+
+  const validPeriod = TOPIC_BREAKDOWN_PERIODS.some((item) => item.id === period)
+    ? period
+    : TOPIC_BREAKDOWN_DEFAULT_PERIOD;
+
+  if (validPeriod === "week") {
+    return { startDate: getWeekStartDate(today), endDate: today };
+  }
+
+  if (validPeriod === "month") {
+    return { startDate: `${today.slice(0, 7)}-01`, endDate: today };
+  }
+
+  if (validPeriod === "3months") {
+    const [year, month] = today.split("-").map(Number);
+    const zeroBasedMonth = month - 1 - 2;
+    const startYear = year + Math.floor(zeroBasedMonth / 12);
+    const startMonth = ((zeroBasedMonth % 12) + 12) % 12 + 1;
+    const startDate = `${String(startYear).padStart(4, "0")}-${String(startMonth).padStart(2, "0")}-01`;
+    return { startDate, endDate: today };
+  }
+
+  return { startDate: null, endDate: today };
+}
+
+/**
+ * Extracts a computable breakdown entry directly from a raw session object without mutating
+ * or delegating to normalizarSesion (excludes string minutes and values below 0.01).
+ */
+function getComputableSessionForBreakdown(rawSession, today) {
+  if (
+    !rawSession ||
+    typeof rawSession !== "object" ||
+    Array.isArray(rawSession) ||
+    !isValidIsoDate(today)
+  ) {
+    return null;
+  }
+
+  const date = typeof rawSession.date === "string" ? rawSession.date : rawSession.fecha;
+  if (typeof date !== "string" || !isValidIsoDate(date) || date > today) {
+    return null;
+  }
+
+  const rawTopic =
+    typeof rawSession.topic === "string" ? rawSession.topic : rawSession.tema;
+  if (typeof rawTopic !== "string") {
+    return null;
+  }
+
+  const displayName = cleanTopicDisplay(rawTopic);
+  const key = normalizeTopicKey(rawTopic);
+  if (!displayName || !key) {
+    return null;
+  }
+
+  const rawMinutes =
+    rawSession.minutes !== undefined ? rawSession.minutes : rawSession.minutos;
+  if (
+    typeof rawMinutes !== "number" ||
+    !Number.isFinite(rawMinutes) ||
+    rawMinutes < SESSION_MIN_MINUTES
+  ) {
+    return null;
+  }
+
+  return { date, displayName, key, minutes: rawMinutes };
+}
+
+/**
+ * Stabilizes positive finite minutes with toPrecision(12) to eliminate binary float drift
+ * (e.g. 0.1 + 0.2 -> 0.3) without prematurely rounding hundredths.
+ */
+function normalizeExactMinutes(value) {
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Number(value.toPrecision(12));
+}
+
+/**
+ * Computes the rounded integer share of a topic over the period total (half-up)
+ * plus exact unrounded barPercent and "< 1 %" handling for positive shares below 0.5 %.
+ */
+function calculateTopicPercent(topicMinutes, totalMinutes) {
+  if (
+    !Number.isFinite(topicMinutes) ||
+    topicMinutes <= 0 ||
+    !Number.isFinite(totalMinutes) ||
+    totalMinutes <= 0
+  ) {
+    return {
+      isLessThanOne: false,
+      percent: 0,
+      text: "0 %",
+      barPercent: 0,
+    };
+  }
+
+  const barPercent = Math.min(100, (topicMinutes * 100) / totalMinutes);
+  const isLessThanOne =
+    normalizeExactMinutes(topicMinutes * 200) <
+    normalizeExactMinutes(totalMinutes);
+
+  if (isLessThanOne) {
+    return {
+      isLessThanOne: true,
+      percent: 0,
+      text: "< 1 %",
+      barPercent,
+    };
+  }
+
+  const scaled = normalizeExactMinutes((topicMinutes * 100) / totalMinutes);
+  const percent = Math.floor(
+    scaled + 0.5 + Number.EPSILON * Math.max(1, scaled) * 16
+  );
+
+  return {
+    isLessThanOne: false,
+    percent,
+    text: `${percent} %`,
+    barPercent,
+  };
+}
+
+/**
+ * Deterministic comparator for topic breakdown items:
+ * exactMinutes desc -> sessionsCount desc -> Spanish collator asc -> normalized key asc.
+ */
+function compareTopicItems(a, b) {
+  if (b.exactMinutes !== a.exactMinutes) {
+    return b.exactMinutes - a.exactMinutes;
+  }
+  if (b.sessionsCount !== a.sessionsCount) {
+    return b.sessionsCount - a.sessionsCount;
+  }
+  const nameComparison = TOPIC_SPANISH_COLLATOR.compare(
+    a.displayName,
+    b.displayName
+  );
+  if (nameComparison !== 0) {
+    return nameComparison;
+  }
+  if (a.key < b.key) {
+    return -1;
+  }
+  if (a.key > b.key) {
+    return 1;
+  }
+  return 0;
+}
+
+/**
+ * Formats a session count in Spanish using singular "1 sesión" or plural "<N> sesiones".
+ */
+function formatSessionCountSpanish(count) {
+  return count === 1 ? "1 sesión" : `${count} sesiones`;
+}
+
+/**
+ * Formats a topic count in Spanish using singular "1 tema" or plural "<N> temas".
+ */
+function formatTopicCountSpanish(count) {
+  return count === 1 ? "1 tema" : `${count} temas`;
+}
+
+/**
+ * Formats the topic breakdown period summary using Spanish comma decimals.
+ */
+function formatTopicBreakdownSummary(totalMinutes, totalSessions) {
+  return `${formatMinutesSpanish(totalMinutes)} · ${formatSessionCountSpanish(totalSessions)}`;
+}
+
+/**
+ * Builds the pure topic breakdown result for a given local period and explicit today date.
+ * Uses Map to stay immune to reserved object keys and preserves all topics without "Otros".
+ */
+function buildTopicBreakdown(rawSessions, period, today) {
+  const periodEntry =
+    TOPIC_BREAKDOWN_PERIODS.find((item) => item.id === period) ||
+    TOPIC_BREAKDOWN_PERIODS.find(
+      (item) => item.id === TOPIC_BREAKDOWN_DEFAULT_PERIOD
+    );
+  const periodId = periodEntry.id;
+  const periodLabel = periodEntry.label;
+  const hasAnyRawSessions = Array.isArray(rawSessions) && rawSessions.length > 0;
+  const range = getTopicPeriodRange(periodId, today);
+
+  if (!range) {
+    const emptyState = !hasAnyRawSessions
+      ? "no-sessions"
+      : periodId === "all"
+        ? "no-computable-all"
+        : "no-sessions-period";
+    const emptyMessage =
+      emptyState === "no-sessions"
+        ? TOPIC_BREAKDOWN_EMPTY_ALL_TEXT
+        : emptyState === "no-computable-all"
+          ? TOPIC_BREAKDOWN_EMPTY_UNCOMPUTABLE_TEXT
+          : TOPIC_BREAKDOWN_EMPTY_PERIOD_TEXT;
+
+    return {
+      period: periodId,
+      periodLabel,
+      range: null,
+      totalMinutes: 0,
+      totalSessions: 0,
+      summaryText: formatTopicBreakdownSummary(0, 0),
+      emptyState,
+      emptyMessage,
+      items: [],
+    };
+  }
+
+  const groups = new Map();
+  let totalRawSum = 0;
+  let totalSessions = 0;
+
+  if (hasAnyRawSessions) {
+    for (let rawIndex = 0; rawIndex < rawSessions.length; rawIndex += 1) {
+      const entry = getComputableSessionForBreakdown(rawSessions[rawIndex], today);
+      if (!entry) {
+        continue;
+      }
+      if (range.startDate !== null && entry.date < range.startDate) {
+        continue;
+      }
+      if (entry.date > range.endDate) {
+        continue;
+      }
+
+      let group = groups.get(entry.key);
+      if (!group) {
+        group = {
+          key: entry.key,
+          rawMinutesSum: 0,
+          sessionsCount: 0,
+          displayName: entry.displayName,
+          latestDate: entry.date,
+          latestRawIndex: rawIndex,
+        };
+        groups.set(entry.key, group);
+      } else if (
+        entry.date > group.latestDate ||
+        (entry.date === group.latestDate && rawIndex > group.latestRawIndex)
+      ) {
+        group.displayName = entry.displayName;
+        group.latestDate = entry.date;
+        group.latestRawIndex = rawIndex;
+      }
+
+      group.rawMinutesSum += entry.minutes;
+      group.sessionsCount += 1;
+      totalRawSum += entry.minutes;
+      totalSessions += 1;
+    }
+  }
+
+  const totalMinutes = normalizeExactMinutes(totalRawSum);
+  const items = [...groups.values()]
+    .map((group) => {
+      const exactMinutes = normalizeExactMinutes(group.rawMinutesSum);
+      const percentInfo = calculateTopicPercent(exactMinutes, totalMinutes);
+      return {
+        key: group.key,
+        displayName: group.displayName,
+        minutes: exactMinutes,
+        exactMinutes,
+        minutesText: formatMinutesSpanish(exactMinutes),
+        sessionsCount: group.sessionsCount,
+        sessionsText: formatSessionCountSpanish(group.sessionsCount),
+        percent: percentInfo.percent,
+        isLessThanOne: percentInfo.isLessThanOne,
+        percentText: percentInfo.text,
+        barPercent: percentInfo.barPercent,
+      };
+    })
+    .sort(compareTopicItems);
+
+  let emptyState = "none";
+  let emptyMessage = "";
+  if (items.length === 0) {
+    if (!hasAnyRawSessions) {
+      emptyState = "no-sessions";
+      emptyMessage = TOPIC_BREAKDOWN_EMPTY_ALL_TEXT;
+    } else if (periodId === "all") {
+      emptyState = "no-computable-all";
+      emptyMessage = TOPIC_BREAKDOWN_EMPTY_UNCOMPUTABLE_TEXT;
+    } else {
+      emptyState = "no-sessions-period";
+      emptyMessage = TOPIC_BREAKDOWN_EMPTY_PERIOD_TEXT;
+    }
+  }
+
+  return {
+    period: periodId,
+    periodLabel,
+    range,
+    totalMinutes,
+    totalSessions,
+    summaryText: formatTopicBreakdownSummary(totalMinutes, totalSessions),
+    emptyState,
+    emptyMessage,
+    items,
+  };
+}
+
+/**
+ * Filters history records across the complete history by normalized topic key
+ * (including future or invalid sessions that share that topic text).
+ */
+function filterSessionRecordsByTopic(records, topicKey) {
+  if (!Array.isArray(records)) {
+    return [];
+  }
+  if (topicKey === null || topicKey === undefined) {
+    return records;
+  }
+  return records.filter(
+    (record) =>
+      record &&
+      record.session &&
+      normalizeTopicKey(record.session.topic) === topicKey
+  );
+}
+
+/**
+ * Resolves the display name for the active topic filter across the complete history:
+ * computable sessions take priority over non-computable ones, then valid ISO date,
+ * latest date, and highest rawIndex. Falls back to fallbackDisplayName if none remain.
+ */
+function resolveFilterTopicDisplayName(
+  rawSessions,
+  topicKey,
+  today,
+  fallbackDisplayName = ""
+) {
+  if (!Array.isArray(rawSessions) || typeof topicKey !== "string" || !topicKey) {
+    return fallbackDisplayName || "";
+  }
+
+  let best = null;
+  for (let rawIndex = 0; rawIndex < rawSessions.length; rawIndex += 1) {
+    const raw = rawSessions[rawIndex];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      continue;
+    }
+
+    const rawTopic = typeof raw.topic === "string" ? raw.topic : raw.tema;
+    if (typeof rawTopic !== "string") {
+      continue;
+    }
+
+    const displayName = cleanTopicDisplay(rawTopic);
+    const key = normalizeTopicKey(rawTopic);
+    if (!displayName || key !== topicKey) {
+      continue;
+    }
+
+    const isComputable = getComputableSessionForBreakdown(raw, today) !== null;
+    const rawDate = typeof raw.date === "string" ? raw.date : raw.fecha;
+    const hasValidDate = typeof rawDate === "string" && isValidIsoDate(rawDate);
+    const dateValue = hasValidDate ? rawDate : "";
+
+    if (!best) {
+      best = { displayName, isComputable, hasValidDate, dateValue, rawIndex };
+      continue;
+    }
+
+    const isBetter =
+      isComputable !== best.isComputable
+        ? isComputable
+        : hasValidDate !== best.hasValidDate
+          ? hasValidDate
+          : dateValue !== best.dateValue
+            ? dateValue > best.dateValue
+            : rawIndex > best.rawIndex;
+
+    if (isBetter) {
+      best = { displayName, isComputable, hasValidDate, dateValue, rawIndex };
+    }
+  }
+
+  return best ? best.displayName : fallbackDisplayName || "";
+}
+
+/**
+ * Checks whether a session would remain visible under the next filter key,
+ * evaluating strictly against its saved original topic.
+ */
+function wouldSessionRemainVisibleUnderFilter(originalSession, nextFilterKey) {
+  if (nextFilterKey === null || nextFilterKey === undefined) {
+    return true;
+  }
+  if (
+    !originalSession ||
+    typeof originalSession !== "object" ||
+    typeof originalSession.topic !== "string"
+  ) {
+    return false;
+  }
+  return normalizeTopicKey(originalSession.topic) === nextFilterKey;
+}
+
+/**
+ * Formats the polite live-region announcement emitted when the breakdown period changes.
+ */
+function formatPeriodChangeAnnouncement(breakdown) {
+  if (!breakdown || breakdown.totalSessions === 0) {
+    const label = breakdown && breakdown.periodLabel ? breakdown.periodLabel : "";
+    return `Periodo: ${label}. 0 min en 0 sesiones.`;
+  }
+
+  return `Periodo: ${breakdown.periodLabel}. ${formatMinutesSpanish(
+    breakdown.totalMinutes
+  )} en ${formatSessionCountSpanish(
+    breakdown.totalSessions
+  )}, ${formatTopicCountSpanish(breakdown.items.length)}.`;
+}
+
+/**
+ * Formats the polite live-region announcement emitted when the topic filter is set or cleared.
+ */
+function formatFilterChangeAnnouncement(mode, displayName, count) {
+  if (mode === "set") {
+    return `Filtrando historial por ${displayName}. ${formatSessionCountSpanish(count)}.`;
+  }
+  if (!Number.isFinite(count) || count <= 0) {
+    return "Filtro quitado. No hay sesiones registradas.";
+  }
+  return `Filtro quitado. Mostrando todas las sesiones (${formatSessionCountSpanish(count)}).`;
+}
+
 // --- Exportación condicional para pruebas con node --test (sin romper file://) ---
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -1270,8 +1766,36 @@ if (typeof module !== "undefined" && module.exports) {
     buildSessionRecords,
     updateSessionAtIndex,
     deleteSessionAtIndex,
+    buildNoteKeysByRawIndex,
     remapExpandedNoteKeysAfterChange,
     getNextFocusTargetAfterDelete,
+    TOPIC_BREAKDOWN_DEFAULT_PERIOD,
+    TOPIC_BREAKDOWN_PERIODS,
+    TOPIC_BREAKDOWN_EMPTY_ALL_TEXT,
+    TOPIC_BREAKDOWN_EMPTY_PERIOD_TEXT,
+    TOPIC_BREAKDOWN_EMPTY_UNCOMPUTABLE_TEXT,
+    TOPIC_BREAKDOWN_STORAGE_DEGRADED_TEXT,
+    TOPIC_FILTER_CLEAR_LABEL,
+    TOPIC_FILTER_SHOW_ALL_LABEL,
+    TOPIC_FILTER_BADGE_TEXT,
+    TOPIC_ZERO_WIDTH_RE,
+    TOPIC_SPANISH_COLLATOR,
+    cleanTopicDisplay,
+    normalizeTopicKey,
+    getTopicPeriodRange,
+    getComputableSessionForBreakdown,
+    normalizeExactMinutes,
+    calculateTopicPercent,
+    compareTopicItems,
+    formatSessionCountSpanish,
+    formatTopicCountSpanish,
+    formatTopicBreakdownSummary,
+    buildTopicBreakdown,
+    filterSessionRecordsByTopic,
+    resolveFilterTopicDisplayName,
+    wouldSessionRemainVisibleUnderFilter,
+    formatPeriodChangeAnnouncement,
+    formatFilterChangeAnnouncement,
   };
 }
 
@@ -1317,6 +1841,22 @@ if (typeof document !== "undefined") {
   const notesCleanupNoticeClose = document.getElementById("notes-cleanup-notice-close");
   const themeToggle = document.getElementById("theme-toggle");
   const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+  const topicBreakdownPanel = document.getElementById("panel-desglose");
+  const topicBreakdownTitle = document.getElementById("titulo-desglose");
+  const topicBreakdownPeriodButtons = topicBreakdownPanel
+    ? Array.from(topicBreakdownPanel.querySelectorAll(".desglose-periodo-btn"))
+    : [];
+  const topicBreakdownSummary = document.getElementById("desglose-resumen");
+  const topicBreakdownState = document.getElementById("desglose-estado");
+  const topicBreakdownList = document.getElementById("desglose-lista");
+  const topicBreakdownLive = document.getElementById("desglose-live");
+  const historyTitle = document.getElementById("titulo-sesiones");
+  const topicFilterBar = document.getElementById("historial-filtro-barra");
+  const topicFilterText = document.getElementById("historial-filtro-texto");
+  const topicFilterClearButton = document.getElementById("historial-filtro-limpiar");
+  const topicFilterEmpty = document.getElementById("historial-filtro-vacio");
+  const topicFilterEmptyText = document.getElementById("historial-filtro-vacio-texto");
+  const topicFilterShowAllButton = document.getElementById("historial-filtro-ver-todas");
 
   let hasScrolledHeatmapToEnd = false;
   let themeTransitionTimer = null;
@@ -1326,6 +1866,8 @@ if (typeof document !== "undefined") {
   let noteOverflowFrame = null;
   let storageDegradedNotice = null;
   let openRowState = null;
+  let activeTopicPeriod = TOPIC_BREAKDOWN_DEFAULT_PERIOD;
+  let activeTopicFilter = null;
 
   function getNormalizedSessions(sourceRawSessions = rawSessions) {
     if (!Array.isArray(sourceRawSessions)) {
@@ -1597,6 +2139,7 @@ if (typeof document !== "undefined") {
     openRowState = {
       mode: "delete",
       rawIndex: record.rawIndex,
+      originalSession: { ...record.session },
       errorMessage: "",
       isMissing: false,
       inFlight: false,
@@ -1660,6 +2203,11 @@ if (typeof document !== "undefined") {
 
     const pending = openRowState.pendingAction;
     openRowState = null;
+
+    if (pending.type === "filter") {
+      applyTopicFilterChange(pending);
+      return;
+    }
 
     const targetRecord = findSessionRecord(rawSessions, pending.rawIndex);
     if (!targetRecord) {
@@ -1783,6 +2331,7 @@ if (typeof document !== "undefined") {
       }
 
       openRowState.pendingAction = {
+        type: "row",
         action: targetAction,
         rawIndex: targetRawIndex,
       };
@@ -1874,7 +2423,12 @@ if (typeof document !== "undefined") {
         return;
       }
 
-      const orderedRawIndices = buildSessionRecords(rawSessions).map(
+      const allRecordsBefore = buildSessionRecords(rawSessions);
+      const visibleRecordsBefore =
+        activeTopicFilter !== null
+          ? filterSessionRecordsByTopic(allRecordsBefore, activeTopicFilter.key)
+          : allRecordsBefore;
+      const orderedRawIndices = visibleRecordsBefore.map(
         (entry) => entry.rawIndex
       );
       const removedDisplayIndex = orderedRawIndices.indexOf(rawIndex);
@@ -1923,6 +2477,55 @@ if (typeof document !== "undefined") {
         removedDisplayIndex
       );
       openRowState = null;
+
+      if (activeTopicFilter !== null) {
+        const totalRecordsAfter = buildSessionRecords(rawSessions);
+        if (totalRecordsAfter.length === 0) {
+          activeTopicFilter = null;
+          renderizarTodo(sesiones);
+          reAnnounceElement(
+            topicBreakdownLive,
+            formatFilterChangeAnnouncement("clear", "", 0)
+          );
+          if (inputTema && typeof inputTema.focus === "function") {
+            inputTema.focus();
+          }
+          return;
+        }
+
+        const filteredAfter = filterSessionRecordsByTopic(
+          totalRecordsAfter,
+          activeTopicFilter.key
+        );
+        if (filteredAfter.length === 0) {
+          renderizarTodo(sesiones);
+          if (
+            topicFilterShowAllButton &&
+            typeof topicFilterShowAllButton.focus === "function"
+          ) {
+            topicFilterShowAllButton.focus();
+          }
+          return;
+        }
+
+        activeTopicFilter.lastDisplayName = resolveFilterTopicDisplayName(
+          rawSessions,
+          activeTopicFilter.key,
+          obtenerFechaLocal(),
+          activeTopicFilter.lastDisplayName
+        );
+        renderizarTodo(sesiones);
+
+        const nextRawIndex =
+          focusTarget.rawIndex > rawIndex
+            ? focusTarget.rawIndex - 1
+            : focusTarget.rawIndex;
+        const nextDeleteButton = findRowActionButton(nextRawIndex, "delete");
+        if (nextDeleteButton && typeof nextDeleteButton.focus === "function") {
+          nextDeleteButton.focus();
+        }
+        return;
+      }
 
       renderizarTodo(sesiones);
 
@@ -2362,6 +2965,32 @@ if (typeof document !== "undefined") {
       sesiones = getNormalizedSessions(rawSessions);
       openRowState = null;
 
+      if (activeTopicFilter !== null) {
+        const totalRecordsAfter = buildSessionRecords(rawSessions);
+        const filteredAfter = filterSessionRecordsByTopic(
+          totalRecordsAfter,
+          activeTopicFilter.key
+        );
+        if (filteredAfter.length === 0 && totalRecordsAfter.length > 0) {
+          renderizarTodo(sesiones);
+          if (
+            topicFilterShowAllButton &&
+            typeof topicFilterShowAllButton.focus === "function"
+          ) {
+            topicFilterShowAllButton.focus();
+          }
+          return;
+        }
+        if (filteredAfter.length > 0) {
+          activeTopicFilter.lastDisplayName = resolveFilterTopicDisplayName(
+            rawSessions,
+            activeTopicFilter.key,
+            obtenerFechaLocal(),
+            activeTopicFilter.lastDisplayName
+          );
+        }
+      }
+
       renderizarTodo(sesiones);
 
       const restoredEditButton = findRowActionButton(rawIndex, "edit");
@@ -2789,17 +3418,75 @@ if (typeof document !== "undefined") {
   }
 
   function renderizarSesiones(sourceRawSessions = rawSessions) {
-    const records = buildSessionRecords(sourceRawSessions);
+    const allRecords = buildSessionRecords(sourceRawSessions);
     const noteKeysByRawIndex = buildNoteKeysByRawIndex(sourceRawSessions);
+    const today = obtenerFechaLocal();
     renderStorageDegradedNotice();
     listaSesiones.innerHTML = "";
     renderedNoteEntries = [];
 
-    if (records.length === 0) {
-      estadoVacio.hidden = false;
-      return;
+    const hasActiveFilter = sessionsReadOk && activeTopicFilter !== null;
+    let records = allRecords;
+
+    if (hasActiveFilter) {
+      records = filterSessionRecordsByTopic(allRecords, activeTopicFilter.key);
+      const resolvedDisplayName = resolveFilterTopicDisplayName(
+        sourceRawSessions,
+        activeTopicFilter.key,
+        today,
+        activeTopicFilter.lastDisplayName
+      );
+      if (resolvedDisplayName) {
+        activeTopicFilter.lastDisplayName = resolvedDisplayName;
+      }
+      const displayName = activeTopicFilter.lastDisplayName || resolvedDisplayName;
+
+      if (topicFilterText) {
+        topicFilterText.textContent = `Filtrando por: ${displayName} (${formatSessionCountSpanish(records.length)})`;
+      }
+      if (topicFilterBar) {
+        topicFilterBar.hidden = false;
+      }
+    } else {
+      if (topicFilterBar) {
+        topicFilterBar.hidden = true;
+      }
+      if (topicFilterText) {
+        topicFilterText.textContent = "";
+      }
     }
 
+    if (allRecords.length === 0) {
+      if (topicFilterEmpty) {
+        topicFilterEmpty.hidden = true;
+      }
+      if (topicFilterEmptyText) {
+        topicFilterEmptyText.textContent = "";
+      }
+      listaSesiones.hidden = false;
+      estadoVacio.hidden = false;
+      return { totalCount: 0, filteredCount: 0 };
+    }
+
+    if (hasActiveFilter && records.length === 0) {
+      estadoVacio.hidden = true;
+      listaSesiones.hidden = true;
+      if (topicFilterEmptyText) {
+        topicFilterEmptyText.textContent = `No quedan sesiones para «${activeTopicFilter.lastDisplayName}».`;
+      }
+      if (topicFilterEmpty) {
+        topicFilterEmpty.hidden = false;
+      }
+      return { totalCount: allRecords.length, filteredCount: 0 };
+    }
+
+    if (topicFilterEmpty) {
+      topicFilterEmpty.hidden = true;
+    }
+    if (topicFilterEmptyText) {
+      topicFilterEmptyText.textContent = "";
+    }
+    listaSesiones.hidden = false;
     estadoVacio.hidden = true;
     let noteElementIndex = 0;
 
@@ -2940,6 +3627,287 @@ if (typeof document !== "undefined") {
     }
 
     scheduleNoteOverflowUpdate();
+    return { totalCount: allRecords.length, filteredCount: records.length };
+  }
+
+  function findTopicBreakdownButton(topicKey) {
+    if (!topicBreakdownList || typeof topicKey !== "string") {
+      return null;
+    }
+    for (const button of topicBreakdownList.querySelectorAll(".desglose-tema-btn")) {
+      if (button.dataset && button.dataset.topicKey === topicKey) {
+        return button;
+      }
+    }
+    return null;
+  }
+
+  function focusTopicBreakdownButton(topicKey) {
+    const button = findTopicBreakdownButton(topicKey);
+    if (button && typeof button.focus === "function") {
+      button.focus();
+      return true;
+    }
+    return false;
+  }
+
+  function requestTopicFilterChange(request) {
+    if (!sessionsReadOk || !request || (openRowState && openRowState.inFlight)) {
+      return;
+    }
+
+    const nextFilterKey =
+      request.mode === "clear"
+        ? null
+        : activeTopicFilter && activeTopicFilter.key === request.topicKey
+          ? null
+          : request.topicKey;
+
+    if (openRowState !== null) {
+      const remainsVisible = wouldSessionRemainVisibleUnderFilter(
+        openRowState.originalSession,
+        nextFilterKey
+      );
+      if (!remainsVisible) {
+        if (
+          openRowState.mode === "delete" ||
+          !hasUnsavedSessionChanges(
+            openRowState.originalSession,
+            openRowState.draft
+          )
+        ) {
+          openRowState = null;
+        } else {
+          openRowState.pendingAction =
+            request.mode === "set"
+              ? {
+                  type: "filter",
+                  mode: "set",
+                  topicKey: request.topicKey,
+                  displayName: request.displayName,
+                }
+              : {
+                  type: "filter",
+                  mode: "clear",
+                  source: request.source,
+                };
+          syncUnsavedNoticeInOpenRow(openRowState.rawIndex, true);
+          return;
+        }
+      }
+    }
+
+    applyTopicFilterChange(request);
+  }
+
+  function applyTopicFilterChange(request) {
+    if (!sessionsReadOk || !request || (openRowState && openRowState.inFlight)) {
+      return;
+    }
+
+    const today = obtenerFechaLocal();
+    const preservingEditRow =
+      openRowState !== null && openRowState.mode === "edit";
+    const preservedEditRawIndex = preservingEditRow
+      ? openRowState.rawIndex
+      : null;
+    const prevKey = activeTopicFilter ? activeTopicFilter.key : null;
+
+    if (request.mode === "set") {
+      if (prevKey === request.topicKey) {
+        activeTopicFilter = null;
+        renderTopicBreakdown(today);
+        const counts = renderizarSesiones(rawSessions);
+        reAnnounceElement(
+          topicBreakdownLive,
+          formatFilterChangeAnnouncement("clear", "", counts.totalCount)
+        );
+        focusTopicBreakdownButton(request.topicKey);
+        return;
+      }
+
+      const displayName = resolveFilterTopicDisplayName(
+        rawSessions,
+        request.topicKey,
+        today,
+        request.displayName
+      );
+      activeTopicFilter = {
+        key: request.topicKey,
+        lastDisplayName: displayName,
+      };
+      renderTopicBreakdown(today);
+      const counts = renderizarSesiones(rawSessions);
+      reAnnounceElement(
+        topicBreakdownLive,
+        formatFilterChangeAnnouncement(
+          "set",
+          activeTopicFilter.lastDisplayName,
+          counts.filteredCount
+        )
+      );
+      focusTopicBreakdownButton(request.topicKey);
+      return;
+    }
+
+    activeTopicFilter = null;
+    renderTopicBreakdown(today);
+    const counts = renderizarSesiones(rawSessions);
+    reAnnounceElement(
+      topicBreakdownLive,
+      formatFilterChangeAnnouncement("clear", "", counts.totalCount)
+    );
+
+    if (request.source === "empty-button") {
+      if (historyTitle && typeof historyTitle.focus === "function") {
+        historyTitle.focus();
+      }
+      return;
+    }
+
+    if (preservingEditRow && preservedEditRawIndex !== null) {
+      const openRow = findRowElement(preservedEditRawIndex);
+      const dateInput = openRow
+        ? openRow.querySelector(".sesion-edit-input-fecha")
+        : null;
+      if (dateInput && typeof dateInput.focus === "function") {
+        dateInput.focus();
+        return;
+      }
+    }
+
+    if (prevKey !== null && focusTopicBreakdownButton(prevKey)) {
+      return;
+    }
+
+    if (topicBreakdownTitle && typeof topicBreakdownTitle.focus === "function") {
+      topicBreakdownTitle.focus();
+    }
+  }
+
+  function syncTopicPeriodButtons(disabled) {
+    for (const button of topicBreakdownPeriodButtons) {
+      const isSelected = button.dataset.period === activeTopicPeriod;
+      button.setAttribute("aria-pressed", String(isSelected));
+      button.disabled = Boolean(disabled);
+    }
+  }
+
+  function renderTopicBreakdown(today = obtenerFechaLocal()) {
+    if (!topicBreakdownPanel) {
+      return null;
+    }
+
+    if (!sessionsReadOk) {
+      syncTopicPeriodButtons(true);
+      if (topicBreakdownSummary) {
+        topicBreakdownSummary.hidden = true;
+      }
+      if (topicBreakdownList) {
+        topicBreakdownList.replaceChildren();
+        topicBreakdownList.hidden = true;
+      }
+      if (topicFilterBar) {
+        topicFilterBar.hidden = true;
+      }
+      if (topicFilterEmpty) {
+        topicFilterEmpty.hidden = true;
+      }
+      if (topicBreakdownState) {
+        topicBreakdownState.textContent = TOPIC_BREAKDOWN_STORAGE_DEGRADED_TEXT;
+        topicBreakdownState.hidden = false;
+      }
+      return null;
+    }
+
+    const breakdown = buildTopicBreakdown(rawSessions, activeTopicPeriod, today);
+    syncTopicPeriodButtons(false);
+
+    if (topicBreakdownSummary) {
+      topicBreakdownSummary.textContent = breakdown.summaryText;
+      topicBreakdownSummary.hidden = false;
+    }
+
+    if (!topicBreakdownList) {
+      return breakdown;
+    }
+
+    topicBreakdownList.replaceChildren();
+
+    if (breakdown.emptyState !== "none") {
+      topicBreakdownList.hidden = true;
+      if (topicBreakdownState) {
+        topicBreakdownState.textContent = breakdown.emptyMessage;
+        topicBreakdownState.hidden = false;
+      }
+      return breakdown;
+    }
+
+    if (topicBreakdownState) {
+      topicBreakdownState.textContent = "";
+      topicBreakdownState.hidden = true;
+    }
+
+    const activeKey = activeTopicFilter ? activeTopicFilter.key : null;
+
+    for (const item of breakdown.items) {
+      const isFiltered = activeKey !== null && activeKey === item.key;
+
+      const listItem = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "desglose-tema-btn";
+      button.dataset.topicKey = item.key;
+      button.setAttribute("aria-pressed", String(isFiltered));
+
+      const header = document.createElement("span");
+      header.className = "desglose-tema-cabecera";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "desglose-tema-nombre";
+      nameEl.textContent = item.displayName;
+      header.append(nameEl);
+
+      if (isFiltered) {
+        const badge = document.createElement("span");
+        badge.className = "desglose-badge-filtrado";
+        badge.textContent = TOPIC_FILTER_BADGE_TEXT;
+        header.append(badge);
+      }
+
+      const metrics = document.createElement("span");
+      metrics.className = "desglose-tema-metricas";
+
+      const minutesEl = document.createElement("span");
+      minutesEl.className = "desglose-minutos";
+      minutesEl.textContent = item.minutesText;
+
+      const percentEl = document.createElement("span");
+      percentEl.className = "desglose-porcentaje";
+      percentEl.textContent = item.percentText;
+
+      const sessionsEl = document.createElement("span");
+      sessionsEl.className = "desglose-sesiones";
+      sessionsEl.textContent = item.sessionsText;
+
+      metrics.append(minutesEl, percentEl, sessionsEl);
+
+      const barTrack = document.createElement("span");
+      barTrack.className = "desglose-barra";
+      barTrack.setAttribute("aria-hidden", "true");
+
+      const barFill = document.createElement("span");
+      barFill.className = "desglose-barra-relleno";
+      barFill.style.width = `${item.barPercent}%`;
+      barTrack.append(barFill);
+
+      button.append(header, metrics, barTrack);
+      listItem.append(button);
+      topicBreakdownList.append(listItem);
+    }
+
+    topicBreakdownList.hidden = false;
+    return breakdown;
   }
 
   function renderizarTodo(sourceSessions = sesiones) {
@@ -2948,6 +3916,7 @@ if (typeof document !== "undefined") {
     renderWeeklyGoal(sourceSessions, hoy);
     renderizarDiasMes(sourceSessions);
     renderHeatmap(sourceSessions);
+    renderTopicBreakdown(hoy);
     renderizarSesiones(rawSessions);
   }
 
@@ -3152,6 +4121,83 @@ if (typeof document !== "undefined") {
       }
     }
   });
+
+  if (topicBreakdownPanel) {
+    topicBreakdownPanel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+      }
+    });
+  }
+
+  for (const button of topicBreakdownPeriodButtons) {
+    button.addEventListener("click", () => {
+      if (!sessionsReadOk) {
+        return;
+      }
+      const nextPeriod = button.dataset.period;
+      if (!TOPIC_BREAKDOWN_PERIODS.some((entry) => entry.id === nextPeriod)) {
+        return;
+      }
+      const periodChanged = nextPeriod !== activeTopicPeriod;
+      activeTopicPeriod = nextPeriod;
+      const breakdown = renderTopicBreakdown(obtenerFechaLocal());
+      if (periodChanged && breakdown) {
+        reAnnounceElement(
+          topicBreakdownLive,
+          formatPeriodChangeAnnouncement(breakdown)
+        );
+      }
+    });
+  }
+
+  if (topicBreakdownList) {
+    topicBreakdownList.addEventListener("click", (event) => {
+      if (!sessionsReadOk || (openRowState && openRowState.inFlight)) {
+        return;
+      }
+      const button =
+        event.target && typeof event.target.closest === "function"
+          ? event.target.closest(".desglose-tema-btn")
+          : null;
+      if (!button || !topicBreakdownList.contains(button)) {
+        return;
+      }
+      const topicKey = button.dataset ? button.dataset.topicKey : "";
+      if (!topicKey) {
+        return;
+      }
+      const nameEl = button.querySelector(".desglose-tema-nombre");
+      const displayName = nameEl ? nameEl.textContent : "";
+      requestTopicFilterChange({ mode: "set", topicKey, displayName });
+    });
+  }
+
+  if (topicFilterClearButton) {
+    topicFilterClearButton.addEventListener("click", () => {
+      if (
+        !sessionsReadOk ||
+        activeTopicFilter === null ||
+        (openRowState && openRowState.inFlight)
+      ) {
+        return;
+      }
+      requestTopicFilterChange({ mode: "clear", source: "clear-button" });
+    });
+  }
+
+  if (topicFilterShowAllButton) {
+    topicFilterShowAllButton.addEventListener("click", () => {
+      if (
+        !sessionsReadOk ||
+        activeTopicFilter === null ||
+        (openRowState && openRowState.inFlight)
+      ) {
+        return;
+      }
+      requestTopicFilterChange({ mode: "clear", source: "empty-button" });
+    });
+  }
 
   inputFecha.addEventListener("input", (evento) => {
     applyDateAutoSlash(inputFecha, evento);

@@ -232,6 +232,47 @@
         </div>
       </section>
 
+      <section id="panel-desglose" class="panel-desglose" aria-labelledby="titulo-desglose">
+        <div class="desglose-cabecera">
+          <h2 id="titulo-desglose" class="seccion-titulo" tabindex="-1">Desglose por tema</h2>
+          <div class="desglose-periodos" role="group" aria-label="Periodo del desglose">
+            <button
+              type="button"
+              class="desglose-periodo-btn"
+              data-period="week"
+              aria-pressed="false"
+            >1 semana</button>
+            <button
+              type="button"
+              class="desglose-periodo-btn"
+              data-period="month"
+              aria-pressed="true"
+            >Mes actual</button>
+            <button
+              type="button"
+              class="desglose-periodo-btn"
+              data-period="3months"
+              aria-pressed="false"
+            >3 meses</button>
+            <button
+              type="button"
+              class="desglose-periodo-btn"
+              data-period="all"
+              aria-pressed="false"
+            >Todo</button>
+          </div>
+        </div>
+        <p id="desglose-resumen" class="desglose-resumen">0 min · 0 sesiones</p>
+        <p id="desglose-estado" class="desglose-estado" hidden></p>
+        <ul id="desglose-lista" class="desglose-lista" hidden></ul>
+        <span
+          id="desglose-live"
+          class="sr-only"
+          role="status"
+          aria-live="polite"
+        ></span>
+      </section>
+
       <div class="cuaderno">
         <section class="panel-formulario" aria-labelledby="titulo-formulario">
           <h2 id="titulo-formulario" class="seccion-titulo">Registrar sesión</h2>
@@ -337,7 +378,7 @@
 
         <section class="panel-historial" aria-labelledby="titulo-sesiones">
           <div class="historial-cabecera">
-            <h2 id="titulo-sesiones" class="seccion-titulo">Historial de sesiones</h2>
+            <h2 id="titulo-sesiones" class="seccion-titulo" tabindex="-1">Historial de sesiones</h2>
             <label class="notes-cleanup-option" for="notes-cleanup-toggle">
               <input type="checkbox" id="notes-cleanup-toggle" />
               <span>Eliminar notas tras 30 días sin entrar</span>
@@ -372,6 +413,22 @@
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
             </button>
+          </div>
+          <div id="historial-filtro-barra" class="historial-filtro-barra" hidden>
+            <span id="historial-filtro-texto" class="historial-filtro-texto"></span>
+            <button
+              type="button"
+              id="historial-filtro-limpiar"
+              class="historial-filtro-limpiar"
+            >Limpiar filtro</button>
+          </div>
+          <div id="historial-filtro-vacio" class="historial-filtro-vacio" hidden>
+            <p id="historial-filtro-vacio-texto" class="historial-filtro-vacio-texto"></p>
+            <button
+              type="button"
+              id="historial-filtro-ver-todas"
+              class="historial-filtro-ver-todas"
+            >Ver todas las sesiones</button>
           </div>
           <p id="estado-vacio" class="estado-vacio">
             Todavía no hay sesiones registradas. Apunta la primera para empezar tu racha.
