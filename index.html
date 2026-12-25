@@ -726,7 +726,9 @@
         <section class="panel-historial" aria-labelledby="titulo-sesiones">
           <div class="historial-cabecera">
             <h2 id="titulo-sesiones" class="seccion-titulo" tabindex="-1"><span class="seccion-indice" aria-hidden="true">03 /</span> Historial de sesiones</h2>
-            <div id="historial-rango-grupo" class="historial-rango-grupo">
+          </div>
+          <div class="historial-toolbar">
+            <div id="historial-rango-grupo" class="historial-rango-grupo historial-toolbar-seg">
               <div class="historial-rango-control">
                 <label for="historial-rango-select" class="historial-rango-label">Mostrar:</label>
                 <select id="historial-rango-select" class="historial-rango-select">
@@ -734,6 +736,12 @@
                 </select>
               </div>
               <p id="historial-rango-pausa" class="historial-rango-pausa" hidden>En pausa mientras filtras por tema.</p>
+            </div>
+            <div class="historial-toolbar-seg historial-toolbar-seg-opciones">
+              <label class="notes-cleanup-option" for="notes-cleanup-toggle">
+                <input type="checkbox" id="notes-cleanup-toggle" />
+                <span>Eliminar notas tras 30 días sin entrar</span>
+              </label>
             </div>
           </div>
           <div
@@ -770,10 +778,6 @@
             role="status"
             aria-live="polite"
           ></span>
-          <label class="notes-cleanup-option" for="notes-cleanup-toggle">
-            <input type="checkbox" id="notes-cleanup-toggle" />
-            <span>Eliminar notas tras 30 días sin entrar</span>
-          </label>
           <div
             id="notes-cleanup-notice"
             class="notes-cleanup-notice"

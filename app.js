@@ -3420,6 +3420,7 @@ if (typeof document !== "undefined") {
   const topicBreakdownState = document.getElementById("desglose-estado");
   const topicBreakdownList = document.getElementById("desglose-lista");
   const topicBreakdownLive = document.getElementById("desglose-live");
+  const panelHistorial = document.querySelector(".panel-historial");
   const historyTitle = document.getElementById("titulo-sesiones");
   const historyRangeGroup = document.getElementById("historial-rango-grupo");
   const historyRangeSelect = document.getElementById("historial-rango-select");
@@ -6781,6 +6782,11 @@ if (typeof document !== "undefined") {
       syncHistoryRangeResetNoticeUI(false);
       hideHistoryRangeEmptyUI();
       syncBreakdownAccordionUI();
+      if (panelHistorial) {
+        panelHistorial.dataset.range = HISTORY_RANGE_TODAY;
+        panelHistorial.dataset.topicFiltered =
+          activeTopicFilter !== null ? "true" : "false";
+      }
 
       if (allRecords.length === 0) {
         listaSesiones.hidden = false;
@@ -6820,6 +6826,11 @@ if (typeof document !== "undefined") {
       syncHistoryRangeResetNoticeUI(false);
       hideHistoryRangeEmptyUI();
       syncBreakdownAccordionUI();
+      if (panelHistorial) {
+        panelHistorial.dataset.range = HISTORY_RANGE_TODAY;
+        panelHistorial.dataset.topicFiltered =
+          activeTopicFilter !== null ? "true" : "false";
+      }
       listaSesiones.hidden = false;
       estadoVacio.hidden = false;
       return {
@@ -6875,6 +6886,11 @@ if (typeof document !== "undefined") {
         topicFilterBar.hidden = false;
       }
       syncBreakdownAccordionUI();
+      if (panelHistorial) {
+        panelHistorial.dataset.range = activeHistoryRange;
+        panelHistorial.dataset.topicFiltered =
+          activeTopicFilter !== null ? "true" : "false";
+      }
 
       if (records.length === 0) {
         estadoVacio.hidden = true;
@@ -6925,6 +6941,11 @@ if (typeof document !== "undefined") {
       }
       syncHistoryRangeResetNoticeUI(true);
       syncBreakdownAccordionUI();
+      if (panelHistorial) {
+        panelHistorial.dataset.range = activeHistoryRange;
+        panelHistorial.dataset.topicFiltered =
+          activeTopicFilter !== null ? "true" : "false";
+      }
 
       records = filterSessionRecordsByRange(
         allRecords,
